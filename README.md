@@ -34,7 +34,7 @@
 - **ساده‌ترین روش (بدون نیاز به Git):** در صفحه گیت‌هاب روی دکمه **`Code` ← `Download ZIP`** کلیک کنید و فایل را در یک پوشه (مثلاً `D:\GeminiNotes`) از حالت فشرده خارج کنید.
 - **با Git:**
   ```bat
-  git clone <REPO_URL>
+  git clone https://github.com/akammohammadpouri/persian-speech-to-text-free.git
   ```
 
 ### ۳. نصب خودکار و تنظیم کلید API
