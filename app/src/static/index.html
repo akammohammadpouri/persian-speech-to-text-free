@@ -1,0 +1,2046 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>دستیار صوتی جلسات | جمنای</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    :root {
+      --bg-light: #f4f6fb;
+      --bg-dark: #0f141c;
+      --surface-light: #ffffff;
+      --surface-dark: #18202c;
+      --surface-alt-light: #eef2f9;
+      --surface-alt-dark: #202b3b;
+      --text-light: #161d29;
+      --text-dark: #e8eef7;
+      --muted-light: #5c677d;
+      --muted-dark: #9aa7bd;
+      --border-light: #d7dfec;
+      --border-dark: #2d3a4f;
+      --accent-light: #1d5bd6;
+      --accent-dark: #5ea0ff;
+      --accent-text-light: #ffffff;
+      --accent-text-dark: #081529;
+      --ok-light: #137333;
+      --ok-dark: #5fd68a;
+      --warn-light: #a15c00;
+      --warn-dark: #f7c36a;
+      --err-light: #c5221f;
+      --err-dark: #ff7b77;
+      --scroll-track-light: #e7ecf4;
+      --scroll-track-dark: #141b25;
+      --scroll-thumb-light: #9aa6ba;
+      --scroll-thumb-dark: #4b5a73;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-alt: var(--surface-alt-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --border: var(--border-light);
+      --accent: var(--accent-light);
+      --accent-text: var(--accent-text-light);
+      --ok: var(--ok-light);
+      --warn: var(--warn-light);
+      --err: var(--err-light);
+      --scroll-track: var(--scroll-track-light);
+      --scroll-thumb: var(--scroll-thumb-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-alt: var(--surface-alt-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --border: var(--border-dark);
+        --accent: var(--accent-dark);
+        --accent-text: var(--accent-text-dark);
+        --ok: var(--ok-dark);
+        --warn: var(--warn-dark);
+        --err: var(--err-dark);
+        --scroll-track: var(--scroll-track-dark);
+        --scroll-thumb: var(--scroll-thumb-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-alt: light-dark(var(--surface-alt-light), var(--surface-alt-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --err: light-dark(var(--err-light), var(--err-dark));
+        --scroll-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
+        --scroll-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: "Vazirmatn", "Segoe UI", Tahoma, system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+
+    .app {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 20px;
+      margin-bottom: 18px;
+    }
+
+    .brand h1 { margin: 0; font-size: 1.25rem; }
+    .brand p { margin: 4px 0 0; font-size: 0.88rem; color: var(--muted); }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+    }
+
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(360px, 0.95fr) minmax(420px, 1.25fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+
+    button {
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) { filter: brightness(0.96); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+    button.danger { color: var(--err); }
+    .btn-block-main { width: 100%; padding: 11px 16px; font-size: 0.94rem; }
+
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 22px 16px;
+      text-align: center;
+      background: var(--surface-alt);
+      cursor: pointer;
+    }
+
+    .dropzone.dragover { border-color: var(--accent); }
+    .dropzone strong { display: block; margin-bottom: 6px; }
+    .dropzone span { font-size: 0.84rem; color: var(--muted); }
+
+    .selected-file {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.9rem;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    @media (max-width: 600px) {
+      .form-grid { grid-template-columns: 1fr; }
+    }
+
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+    .field.full { grid-column: 1 / -1; }
+    label { font-size: 0.84rem; font-weight: 600; }
+    .hint { font-size: 0.78rem; color: var(--muted); }
+
+    select, input[type="text"], textarea {
+      font-family: inherit;
+      font-size: 0.88rem;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      width: 100%;
+    }
+
+    textarea { min-height: 68px; resize: vertical; }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 4px 0;
+      font-size: 0.88rem;
+    }
+
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+    /* Collapsible advanced settings (<details> + ::details-content) */
+    details.settings-disclosure {
+      margin-top: 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-alt);
+      padding: 10px 12px;
+    }
+
+    details.settings-disclosure > summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 0.5ch;
+      cursor: pointer;
+      font-size: 0.88rem;
+      font-weight: 600;
+      user-select: none;
+    }
+
+    details.settings-disclosure > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.settings-disclosure > summary::before {
+      content: "";
+      inline-size: 1em;
+      block-size: 1em;
+      flex-shrink: 0;
+      background-color: currentColor;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / contain;
+      rotate: -90deg;
+    }
+
+    details.settings-disclosure > summary:dir(rtl)::before {
+      rotate: 90deg;
+    }
+
+    details.settings-disclosure[open] > summary::before {
+      rotate: 0deg;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      details.settings-disclosure > summary::before {
+        transition: rotate 0.2s;
+      }
+    }
+
+    details.settings-disclosure::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+
+    details.settings-disclosure:not([open])::details-content {
+      block-size: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      details.settings-disclosure::details-content {
+        transition: block-size, content-visibility, display;
+        transition-duration: 0.25s;
+        transition-timing-function: ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+
+    .disclosure-body {
+      padding-top: 12px;
+      margin-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .jobs-list, .notes-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+
+    .job-item {
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 0.86rem;
+    }
+
+    .job-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+    }
+
+    .job-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      margin-top: 8px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.3s ease;
+    }
+
+    .progress-fill.completed { background: var(--ok); }
+    .progress-fill.failed { background: var(--err); }
+
+    .live-preview {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      max-height: 110px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      color: var(--text);
+    }
+
+    .badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .badge.completed { color: var(--ok); }
+    .badge.processing, .badge.queued { color: var(--warn); }
+    .badge.failed { color: var(--err); }
+
+    .note-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      cursor: pointer;
+      text-align: right;
+      width: 100%;
+    }
+
+    .note-row.active { border-color: var(--accent); }
+    .note-meta { font-size: 0.77rem; color: var(--muted); }
+
+    .viewer-header, .logs-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .viewer-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      min-height: 260px;
+      max-height: 520px;
+      overflow: auto;
+      white-space: pre-wrap;
+      font-size: 0.92rem;
+      line-height: 1.8;
+    }
+
+    /* Formatted clean preview without raw Markdown syntax */
+    .viewer-box.md-view {
+      white-space: normal;
+    }
+
+    .md-view h1, .md-view h2, .md-view h3, .md-view h4 {
+      margin: 14px 0 8px;
+      line-height: 1.45;
+      color: var(--text);
+    }
+    .md-view > :first-child { margin-top: 0; }
+    .md-view h1 { font-size: 1.2rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    .md-view h2 { font-size: 1.04rem; color: var(--accent); margin-top: 18px; }
+    .md-view h3 { font-size: 0.95rem; }
+    .md-view h4 { font-size: 0.9rem; color: var(--muted); }
+    .md-view p { margin: 0 0 10px; }
+    .md-view ul, .md-view ol { margin: 6px 0 12px; padding-inline-start: 22px; }
+    .md-view li { margin-bottom: 5px; }
+    .md-view li > ul, .md-view li > ol { margin-top: 4px; margin-bottom: 4px; }
+    .md-view hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+    .md-view blockquote {
+      margin: 8px 0 12px;
+      padding: 8px 12px;
+      border-inline-start: 3px solid var(--accent);
+      background: var(--surface-alt);
+      border-radius: 6px;
+    }
+    .md-view blockquote p:last-child { margin-bottom: 0; }
+    .md-view code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.84em;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 5px;
+      unicode-bidi: isolate;
+    }
+    .md-view pre {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      margin: 10px 0;
+    }
+    .md-view pre code { border: 0; background: transparent; padding: 0; }
+    .md-table-wrap { overflow-x: auto; margin: 10px 0 14px; }
+    .md-view table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    .md-view th, .md-view td {
+      border: 1px solid var(--border);
+      padding: 7px 10px;
+      text-align: start;
+      vertical-align: top;
+    }
+    .md-view th { background: var(--surface-alt); font-weight: 700; }
+
+    .logs-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      max-height: 240px;
+      overflow-y: auto;
+      font-family: "Vazirmatn", "Segoe UI", Tahoma, system-ui, sans-serif;
+      font-size: 0.83rem;
+      line-height: 1.75;
+      direction: rtl;
+      text-align: right;
+    }
+
+    .log-line { margin: 3px 0; white-space: pre-wrap; word-break: break-word; }
+    .log-badge { font-family: Consolas, monospace; font-size: 0.76rem; font-weight: 700; }
+    .log-ts { font-family: Consolas, monospace; font-size: 0.76rem; color: var(--muted); }
+    .log-line.WARNING { color: var(--warn); }
+    .log-line.ERROR { color: var(--err); }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 20px;
+      background: var(--surface);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+      display: none;
+      z-index: 50;
+    }
+
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 11px;
+      font-size: 0.94rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .tab-btn.active {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: transparent;
+    }
+
+    .live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--err);
+      display: none;
+    }
+
+    .live-dot.active {
+      display: inline-block;
+      animation: pulse 1.2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    .meter-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    @media (max-width: 600px) {
+      .meter-row { grid-template-columns: 1fr; }
+    }
+
+    .meter-box {
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      font-size: 0.8rem;
+    }
+
+    .meter-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      margin-top: 5px;
+    }
+
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--ok);
+      transition: width 0.12s linear;
+    }
+
+    .live-transcript-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      min-height: 220px;
+      max-height: 360px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      font-size: 0.95rem;
+      line-height: 1.85;
+    }
+
+    .live-interim {
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    .hidden { display: none !important; }
+
+    .guide-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .guide-grid { grid-template-columns: 1fr; }
+    }
+
+    .guide-list {
+      margin: 6px 0 0;
+      padding-inline-start: 20px;
+      line-height: 1.85;
+      font-size: 0.9rem;
+    }
+
+    .guide-list li {
+      margin-bottom: 6px;
+    }
+
+    .guide-list code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.84em;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 5px;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <h1>دستیار هوشمند تبدیل صوت به متن و یادداشت</h1>
+        <p>تبدیل فایل‌های صوتی و ویدیویی و رونویسی زنده جلسات با هوش مصنوعی جمنای</p>
+      </div>
+      <div class="header-actions">
+        <span class="pill">
+          <span class="dot" id="api-dot"></span>
+          <span id="api-label">بررسی API...</span>
+        </span>
+        <button type="button" id="watcher-btn">وضعیت پوشه هوشمند...</button>
+        <button type="button" id="scan-btn">اسکن پوشه input_audio</button>
+      </div>
+    </header>
+
+    <nav class="tab-bar" aria-label="بخش‌های برنامه">
+      <button type="button" class="tab-btn active" id="tab-files">تبدیل فایل صوتی</button>
+      <button type="button" class="tab-btn" id="tab-live">
+        <span class="live-dot" id="live-tab-dot"></span>
+        <span>تبدیل زنده جلسه (Live)</span>
+      </button>
+      <button type="button" class="tab-btn" id="tab-guide">راهنما و آموزش</button>
+    </nav>
+
+    <div class="grid" id="panel-files">
+      <section>
+        <div class="card">
+          <h2>تبدیل فایل صوتی یا ویدیویی</h2>
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="انتخاب یا رها کردن فایل صوتی">
+            <strong>فایل صوتی یا ویدیویی را اینجا بکشید و رها کنید</strong>
+            <span>یا کلیک کنید (MP3, WAV, M4A, MKV, MP4, OGG, FLAC) — یا مستقیم در پوشه input_audio قرار دهید</span>
+            <input type="file" id="file-input" class="hidden" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,.wma,.webm,.mp4,.mkv,.opus,.mpeg,.mpga">
+          </div>
+
+          <div class="selected-file hidden" id="selected-file-box">
+            <span id="selected-file-name"></span>
+            <button type="button" id="clear-file-btn">حذف انتخاب</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="field full">
+              <label for="template-select">قالب خروجی</label>
+              <select id="template-select"></select>
+            </div>
+
+            <div class="field full">
+              <label for="meeting-context">موضوع یا زمینه جلسه (اختیاری)</label>
+              <input type="text" id="meeting-context" placeholder="مثلاً: مصاحبه با میلاد درباره تجربه تحصیل در چاینا مدیکال چین">
+            </div>
+
+            <div class="field full">
+              <label for="speaker-hints">اسامی یا راهنمای گویندگان (اختیاری)</label>
+              <input type="text" id="speaker-hints" placeholder="مثلاً: مصاحبه‌کننده، میلاد">
+            </div>
+
+            <div class="field full">
+              <label for="vocab-input">واژه‌نامه اختصاصی و اصطلاحات انگلیسی/فنی (اختیاری)</label>
+              <textarea id="vocab-input" placeholder="با ویرگول یا در خط‌های جدا بنویسید، مثلاً: China Medical University, Gemini API, Deep Learning"></textarea>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="primary btn-block-main" id="start-upload-btn" disabled>شروع تبدیل و تحلیل فایل انتخاب‌شده</button>
+          </div>
+
+          <details class="settings-disclosure">
+            <summary>تنظیمات پیشرفته (مدل‌ها، پردازش هم‌زمان و تفکیک گویندگان)</summary>
+            <div class="disclosure-body">
+              <div class="form-grid" style="margin-top:0">
+                <div class="field full">
+                  <label for="mode-select">حالت پردازش</label>
+                  <select id="mode-select">
+                    <option value="transcribe_then_refine">ترکیبی هوشمند (Transcribe + مدل برتر — پیشنهادی)</option>
+                    <option value="unified">یکپارچه مستقیم (شنیدن مستقیم صوت توسط مدل)</option>
+                  </select>
+                  <span class="hint" id="mode-hint">تبدیل صوت با مدل تخصصی Transcribe (سهمیه بالا و بدون تکرار) و سپس ویرایش، تطبیق گوینده و خلاصه با مدل برتر.</span>
+                </div>
+
+                <div class="field full">
+                  <label for="llm-model-select">مدل تحلیل و خلاصه‌سازی</label>
+                  <select id="llm-model-select"></select>
+                  <span class="hint" id="models-updated-label">بدون مدل‌های lite برای حداکثر دقت</span>
+                </div>
+
+                <div class="field full">
+                  <label for="concurrency-select">پردازش هم‌زمان فایل‌ها</label>
+                  <select id="concurrency-select">
+                    <option value="1" selected>۱ فایل هم‌زمان (پیشنهادی برای سهمیه رایگان)</option>
+                    <option value="2">۲ فایل هم‌زمان (متعادل)</option>
+                    <option value="3">۳ فایل هم‌زمان (سریع‌تر)</option>
+                  </select>
+                </div>
+
+                <div class="field full" id="transcribe-model-field">
+                  <label for="transcribe-model-select">مدل گفتار به متن (ASR)</label>
+                  <select id="transcribe-model-select"></select>
+                </div>
+
+                <div class="field full">
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="diarization-checkbox" checked>
+                    <span>تفکیک گویندگان (Speaker Diarization) فعال باشد</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="fallback-checkbox" checked>
+                    <span>سوئیچ خودکار به مدل جایگزین در صورت پر شدن سهمیه یا شلوغی سرور (Auto-Fallback)</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="btn-row">
+                <button type="button" id="save-config-btn">ذخیره تنظیمات پیش‌فرض</button>
+                <button type="button" id="refresh-models-btn">به‌روزرسانی لیست مدل‌ها</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section>
+        <div class="card">
+          <h2>صف، درصد پیشرفت و وضعیت زنده</h2>
+          <div class="jobs-list" id="jobs-list">
+            <div class="hint">هنوز کاری در صف نیست. یک فایل آپلود کنید یا روی «اسکن پوشه input_audio» بزنید.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="viewer-header">
+            <h2 style="margin:0" id="viewer-title">پیش‌نمایش یادداشت</h2>
+            <div class="btn-row" style="margin-top:0">
+              <button type="button" class="primary" id="copy-note-btn" disabled>کپی متن</button>
+              <button type="button" id="download-btn" disabled>دانلود .md</button>
+              <button type="button" class="danger" id="delete-btn" disabled>حذف</button>
+            </div>
+          </div>
+          <div class="viewer-box md-view" id="viewer-box">یکی از خروجی‌های پایین را انتخاب کنید تا متن کامل و خلاصه آن اینجا نمایش داده شود.</div>
+        </div>
+
+        <div class="card">
+          <h2>خروجی‌های فایل صوتی (output_notes)</h2>
+          <div class="notes-list" id="notes-list">
+            <div class="hint">در حال بارگذاری...</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="grid hidden" id="panel-live">
+      <section>
+        <div class="card">
+          <h2>تبدیل زنده جلسه</h2>
+          <div class="field">
+            <label for="live-title">عنوان جلسه (اختیاری)</label>
+            <input type="text" id="live-title" placeholder="مثلاً: جلسه هفتگی محصول یا مصاحبه زنده">
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="primary" id="live-start-btn" style="flex:1">شروع تبدیل زنده</button>
+            <button type="button" class="danger" id="live-stop-btn" style="flex:1" disabled>توقف و ساخت یادداشت</button>
+          </div>
+
+          <div class="meter-row">
+            <div class="meter-box">
+              <div>سطح صدای میکروفون</div>
+              <div class="meter-track"><div class="meter-fill" id="mic-meter"></div></div>
+            </div>
+            <div class="meter-box">
+              <div>سطح صدای سیستم (اسپیکر)</div>
+              <div class="meter-track"><div class="meter-fill" id="sys-meter"></div></div>
+            </div>
+          </div>
+
+          <details class="settings-disclosure">
+            <summary>تنظیمات پیشرفته جلسه زنده</summary>
+            <div class="disclosure-body">
+              <div class="form-grid" style="margin-top:0">
+                <div class="field full">
+                  <label for="live-source">منبع صدا</label>
+                  <select id="live-source">
+                    <option value="both">میکروفون + صدای سیستم (پیشنهادی برای Google Meet / Zoom)</option>
+                    <option value="mic">فقط میکروفون (جلسه حضوری یا تایپ صوتی)</option>
+                    <option value="system">فقط صدای سیستم (ویدیو، وبینار یا یوتیوب)</option>
+                  </select>
+                </div>
+
+                <div class="field full">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <label for="live-mic-select" style="margin:0">میکروفون ورودی</label>
+                    <button type="button" id="refresh-devices-btn" style="padding:3px 9px;font-size:0.75rem;white-space:nowrap">به‌روزرسانی دستگاه‌ها</button>
+                  </div>
+                  <select id="live-mic-select"></select>
+                </div>
+
+                <div class="field full">
+                  <label for="live-loopback-select">خروجی صدای سیستم (WASAPI Loopback)</label>
+                  <select id="live-loopback-select"></select>
+                </div>
+
+                <div class="field">
+                  <label for="live-mode-select">حالت رونویسی زنده</label>
+                  <select id="live-mode-select">
+                    <option value="SMART">SMART — هوشمند، تمیز و علائم نگارشی (پیشنهادی)</option>
+                    <option value="VERBATIM">VERBATIM — کلمه‌به‌کلمه خام</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="live-model-select">مدل زنده (Live API)</label>
+                  <select id="live-model-select"></select>
+                </div>
+
+                <div class="field full">
+                  <label for="live-template-select">قالب خروجی پس از پایان جلسه</label>
+                  <select id="live-template-select"></select>
+                </div>
+
+                <div class="field full">
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="live-save-audio" checked>
+                    <span>ذخیره هم‌زمان فایل صوتی WAV در input_audio/live_recordings</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="live-auto-summarize" checked>
+                    <span>ساخت خودکار یادداشت و خلاصه پس از توقف</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="hint" style="margin-top:8px">
+                نکته: در حالت زنده نیازی به OBS نیست؛ صدای سیستم مستقیم از ویندوز (WASAPI Loopback) گرفته می‌شود و برای جلسات طولانی اتصال هر ۸.۵ دقیقه خودکار تمدید می‌گردد.
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section>
+        <div class="card">
+          <div class="viewer-header">
+            <div>
+              <h2 style="margin:0">متن زنده در لحظه</h2>
+              <div class="hint" id="live-status-bar">وضعیت: آماده • زمان: 00:00 • کلمات: 0</div>
+            </div>
+            <div class="btn-row" style="margin-top:0">
+              <button type="button" class="primary" id="live-copy-btn" disabled>کپی متن</button>
+            </div>
+          </div>
+          <div class="live-transcript-box" id="live-transcript-box">روی «شروع تبدیل زنده» بزنید تا صحبت‌های جلسه هم‌زمان اینجا نوشته شود...</div>
+        </div>
+
+        <div class="card">
+          <div class="viewer-header">
+            <h2 style="margin:0" id="live-viewer-title">پیش‌نمایش یادداشت جلسه زنده</h2>
+            <div class="btn-row" style="margin-top:0">
+              <button type="button" class="primary" id="live-note-copy-btn" disabled>کپی متن</button>
+              <button type="button" id="live-note-download-btn" disabled>دانلود .md</button>
+              <button type="button" class="danger" id="live-note-delete-btn" disabled>حذف</button>
+            </div>
+          </div>
+          <div class="viewer-box md-view" id="live-viewer-box">یکی از یادداشت‌های جلسات زنده را از لیست پایین انتخاب کنید یا یک جلسه زنده جدید ضبط نمایید.</div>
+        </div>
+
+        <div class="card">
+          <h2>خروجی‌های جلسات زنده (output_notes)</h2>
+          <div class="notes-list" id="live-notes-list">
+            <div class="hint">هنوز یادداشتی از جلسات زنده ذخیره نشده است.</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="guide-grid hidden" id="panel-guide">
+      <div class="card">
+        <h2>معرفی ابزار و پیش‌نیازها</h2>
+        <ul class="guide-list">
+          <li>این دستیار برای تبدیل فایل‌های صوتی/ویدیویی و همچنین رونویسی زنده جلسات فارسی با هوش مصنوعی جمنای ساخته شده است.</li>
+          <li><strong>پیش‌نیاز سیستم:</strong> ویندوز به همراه Python نسخه ۳.۱۱ تا ۳.۱۳؛ ابزارهای پردازش صدا (<code>ffmpeg</code> داخلی) و ضبط سیستم به‌صورت خودکار همراه برنامه نصب می‌شوند.</li>
+          <li><strong>کلید API رایگان:</strong> یک کلید شخصی از Google AI Studio دریافت کرده و در فایل <code>.env</code> در متغیر <code>GEMINI_API_KEY</code> قرار دهید.</li>
+          <li><strong>دسترسی شبکه:</strong> اگر از داخل ایران استفاده می‌کنید، پیش از شروع پردازش یا اتصال زنده، VPN را روشن نگه دارید.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2>روش استفاده: تبدیل فایل صوتی و پوشه هوشمند</h2>
+        <ul class="guide-list">
+          <li>فایل را در کادر آپلود رها کنید یا به‌صورت مستقیم داخل پوشه <code>input_audio</code> کپی نمایید تا به‌طور خودکار پردازش شود.</li>
+          <li>ویدیوها (<code>MP4</code>، <code>MKV</code>) و فایل‌های حجیم <code>WAV / FLAC</code> بالای ۵ مگابایت به‌شکل خودکار به MP3 سبک و بهینه تبدیل می‌شوند.</li>
+          <li>فایل‌های طولانی به‌صورت هوشمند روی نقاط سکوت برش می‌خورند تا هیچ جمله‌ای وسط کار قطع نشود.</li>
+          <li>وارد کردن زمینه جلسه، اسامی گویندگان و واژه‌نامه اختیاری دقت تشخیص اصطلاحات تخصصی و تفکیک گویندگان را به‌شدت افزایش می‌دهد.</li>
+          <li>تمامی یادداشت‌ها و صورت‌جلسه‌ها در پوشه <code>output_notes</code> ذخیره می‌شوند و از طریق دکمه‌های «کپی متن» یا «دانلود .md» قابل استفاده هستند.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2>روش استفاده: تبدیل زنده جلسه (Live)</h2>
+        <ul class="guide-list">
+          <li>بدون نیاز به نصب نرم‌افزار جانبی مثل OBS می‌توانید «میکروفون»، «صدای سیستم (WASAPI Loopback)» یا «هر دو هم‌زمان» را انتخاب کنید.</li>
+          <li><strong>نکته بسیار مهم برای جلسات آنلاین (Google Meet / Zoom):</strong> در حالت «میکروفون + صدای سیستم» حتماً از هندزفری یا هدفون استفاده کنید تا صدای اسپیکر دوباره وارد میکروفون نشده و باعث اکو یا جا افتادن کلمات نشود.</li>
+          <li>هر نشست وب‌سوکت زنده در API جمنای تا ۱۰ دقیقه فعال می‌ماند؛ برنامه هر ۸.۵ دقیقه به‌صورت خودکار اتصال را تازه می‌کند تا متن جلسات طولانی یکپارچه بماند.</li>
+          <li>در صورت فعال بودن گزینه ذخیره صدا، فایل پشتیبان WAV در مسیر <code>input_audio/live_recordings</code> نگه داشته می‌شود و پس از توقف، یادداشت نهایی در همین تب ساخته و نمایش داده می‌شود.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2>محدودیت‌های پلن رایگان و حریم خصوصی</h2>
+        <ul class="guide-list">
+          <li><strong>مدل فایل صوتی (<code>gemini-3.5-transcribe</code>):</strong> حدود ۳۰۰ درخواست در روز، ۳۰ درخواست در دقیقه و ۱۰۰ هزار توکن در دقیقه؛ تفکیک گویندگان (تا ۸ نفر) در برش‌های زیر ۱۵ دقیقه به‌صورت خودکار مدیریت می‌شود.</li>
+          <li><strong>مدل‌های تحلیل و خلاصه‌سازی:</strong> مدل <code>gemini-4-hydrogen</code> در پلن رایگان محدودیت ۲۰ درخواست در روز دارد و با فعال بودن <code>Auto-Fallback</code> هنگام پر شدن سهمیه به‌طور خودکار روی <code>gemini-3.8-flash</code> ادامه می‌دهد.</li>
+          <li><strong>حالت زنده (<code>gemini-3.5-transcribe-live</code>):</strong> سقف سرعت جریان صوت ۵۰ هزار توکن در دقیقه است و تفکیک خودکار گوینده به‌صورت لحظه‌ای در Live API پشتیبانی نمی‌شود (پس از پایان جلسه هنگام خلاصه‌سازی سامان‌دهی می‌گردد).</li>
+          <li><strong>حریم خصوصی:</strong> در پلن رایگان جمنای، داده‌های ارسالی ممکن است برای بهبود مدل‌ها بررسی شوند؛ برای جلسات محرمانه یا سهمیه بالاتر، فعال‌سازی پلن پولی (Billing) در Google AI Studio توصیه می‌شود.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="logs-header">
+        <div>
+          <h2 style="margin:0">لاگ زنده سیستم</h2>
+          <span class="hint" id="log-file-path">app/logs/app.log</span>
+        </div>
+        <div class="btn-row" style="margin-top:0">
+          <button type="button" id="refresh-logs-btn">به‌روزرسانی لاگ</button>
+          <button type="button" id="clear-logs-btn">پاک کردن نمایش</button>
+        </div>
+      </div>
+      <div class="logs-box" id="logs-box">در حال دریافت لاگ‌ها...</div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      selectedFile: null,
+      activeFileNote: null,
+      activeFileContent: "",
+      activeLiveNote: null,
+      activeLiveContent: "",
+      knownCompletedJobs: new Set(),
+      pollTimer: null
+    };
+
+    const el = {
+      apiDot: document.getElementById("api-dot"),
+      apiLabel: document.getElementById("api-label"),
+      watcherBtn: document.getElementById("watcher-btn"),
+      scanBtn: document.getElementById("scan-btn"),
+      dropzone: document.getElementById("dropzone"),
+      fileInput: document.getElementById("file-input"),
+      selectedBox: document.getElementById("selected-file-box"),
+      selectedName: document.getElementById("selected-file-name"),
+      clearFileBtn: document.getElementById("clear-file-btn"),
+      modeSelect: document.getElementById("mode-select"),
+      modeHint: document.getElementById("mode-hint"),
+      templateSelect: document.getElementById("template-select"),
+      refreshModelsBtn: document.getElementById("refresh-models-btn"),
+      modelsUpdatedLabel: document.getElementById("models-updated-label"),
+      llmSelect: document.getElementById("llm-model-select"),
+      concurrencySelect: document.getElementById("concurrency-select"),
+      transcribeField: document.getElementById("transcribe-model-field"),
+      transcribeSelect: document.getElementById("transcribe-model-select"),
+      diarizationCheckbox: document.getElementById("diarization-checkbox"),
+      fallbackCheckbox: document.getElementById("fallback-checkbox"),
+      meetingContext: document.getElementById("meeting-context"),
+      speakerHints: document.getElementById("speaker-hints"),
+      vocabInput: document.getElementById("vocab-input"),
+      startUploadBtn: document.getElementById("start-upload-btn"),
+      saveConfigBtn: document.getElementById("save-config-btn"),
+      jobsList: document.getElementById("jobs-list"),
+      notesList: document.getElementById("notes-list"),
+      viewerTitle: document.getElementById("viewer-title"),
+      viewerBox: document.getElementById("viewer-box"),
+      copyNoteBtn: document.getElementById("copy-note-btn"),
+      downloadBtn: document.getElementById("download-btn"),
+      deleteBtn: document.getElementById("delete-btn"),
+      logsBox: document.getElementById("logs-box"),
+      logFilePath: document.getElementById("log-file-path"),
+      refreshLogsBtn: document.getElementById("refresh-logs-btn"),
+      clearLogsBtn: document.getElementById("clear-logs-btn"),
+      tabFiles: document.getElementById("tab-files"),
+      tabLive: document.getElementById("tab-live"),
+      tabGuide: document.getElementById("tab-guide"),
+      liveTabDot: document.getElementById("live-tab-dot"),
+      panelFiles: document.getElementById("panel-files"),
+      panelLive: document.getElementById("panel-live"),
+      panelGuide: document.getElementById("panel-guide"),
+      liveTitle: document.getElementById("live-title"),
+      liveSource: document.getElementById("live-source"),
+      liveMicSelect: document.getElementById("live-mic-select"),
+      liveLoopbackSelect: document.getElementById("live-loopback-select"),
+      refreshDevicesBtn: document.getElementById("refresh-devices-btn"),
+      liveModeSelect: document.getElementById("live-mode-select"),
+      liveModelSelect: document.getElementById("live-model-select"),
+      liveTemplateSelect: document.getElementById("live-template-select"),
+      liveSaveAudio: document.getElementById("live-save-audio"),
+      liveAutoSummarize: document.getElementById("live-auto-summarize"),
+      micMeter: document.getElementById("mic-meter"),
+      sysMeter: document.getElementById("sys-meter"),
+      liveStartBtn: document.getElementById("live-start-btn"),
+      liveStopBtn: document.getElementById("live-stop-btn"),
+      liveStatusBar: document.getElementById("live-status-bar"),
+      liveCopyBtn: document.getElementById("live-copy-btn"),
+      liveTranscriptBox: document.getElementById("live-transcript-box"),
+      liveViewerTitle: document.getElementById("live-viewer-title"),
+      liveViewerBox: document.getElementById("live-viewer-box"),
+      liveNoteCopyBtn: document.getElementById("live-note-copy-btn"),
+      liveNoteDownloadBtn: document.getElementById("live-note-download-btn"),
+      liveNoteDeleteBtn: document.getElementById("live-note-delete-btn"),
+      liveNotesList: document.getElementById("live-notes-list"),
+      toast: document.getElementById("toast")
+    };
+
+    const liveState = {
+      ws: null,
+      lastSnapshot: null,
+      lastGeneratedNote: null
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      el.toast.textContent = msg;
+      el.toast.style.display = "block";
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.toast.style.display = "none"; }, 3200);
+    }
+
+    function formatClock(totalSec) {
+      const s = Math.max(0, Math.round(totalSec || 0));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
+    async function apiFetch(url, options = {}) {
+      const res = await fetch(url, options);
+      if (!res.ok) {
+        let errText = `خطای سرور (${res.status})`;
+        try {
+          const body = await res.json();
+          if (body.detail) errText = body.detail;
+        } catch (_) {}
+        throw new Error(errText);
+      }
+      return res.json();
+    }
+
+    /* Pure-DOM Markdown renderer: never uses innerHTML */
+    function appendInlineMarkdown(parent, text) {
+      const tokenRe = /`([^`\n]+)`|\*\*([^*\n]+?)\*\*|\*([^*\s][^*\n]*?[^*\s]|[^*\s])\*/g;
+      let lastIndex = 0;
+      let match;
+      while ((match = tokenRe.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+          parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+        }
+        if (match[1] !== undefined) {
+          const codeEl = document.createElement("code");
+          codeEl.dir = "ltr";
+          codeEl.textContent = match[1];
+          parent.appendChild(codeEl);
+        } else if (match[2] !== undefined) {
+          const strongEl = document.createElement("strong");
+          appendInlineMarkdown(strongEl, match[2]);
+          parent.appendChild(strongEl);
+        } else if (match[3] !== undefined) {
+          const emEl = document.createElement("em");
+          emEl.textContent = match[3];
+          parent.appendChild(emEl);
+        }
+        lastIndex = tokenRe.lastIndex;
+      }
+      if (lastIndex < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+      }
+    }
+
+    function parseTableCells(line) {
+      let trimmed = line.trim();
+      if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
+      if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
+      return trimmed.split("|").map((c) => c.trim());
+    }
+
+    function isTableSeparatorLine(line) {
+      const trimmed = line.trim();
+      if (!trimmed.includes("-") || !trimmed.includes("|")) return false;
+      return /^\|?[\s:\-|]+\|?$/.test(trimmed);
+    }
+
+    function renderMarkdownToElement(container, markdown) {
+      container.replaceChildren();
+      const normalized = String(markdown || "").replace(/\r\n?/g, "\n").trim();
+      if (!normalized) {
+        return;
+      }
+
+      const lines = normalized.split("\n");
+      const frag = document.createDocumentFragment();
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+
+        if (!trimmed) {
+          i += 1;
+          continue;
+        }
+
+        if (trimmed.startsWith("```")) {
+          const codeLines = [];
+          i += 1;
+          while (i < lines.length && !lines[i].trim().startsWith("```")) {
+            codeLines.push(lines[i]);
+            i += 1;
+          }
+          if (i < lines.length) i += 1;
+          const pre = document.createElement("pre");
+          pre.dir = "ltr";
+          const code = document.createElement("code");
+          code.textContent = codeLines.join("\n");
+          pre.appendChild(code);
+          frag.appendChild(pre);
+          continue;
+        }
+
+        if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+          frag.appendChild(document.createElement("hr"));
+          i += 1;
+          continue;
+        }
+
+        const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          const h = document.createElement(`h${level}`);
+          h.dir = "auto";
+          appendInlineMarkdown(h, headingMatch[2].trim());
+          frag.appendChild(h);
+          i += 1;
+          continue;
+        }
+
+        if (line.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+          const wrap = document.createElement("div");
+          wrap.className = "md-table-wrap";
+          const table = document.createElement("table");
+          const thead = document.createElement("thead");
+          const headTr = document.createElement("tr");
+          for (const cellText of parseTableCells(line)) {
+            const th = document.createElement("th");
+            th.dir = "auto";
+            appendInlineMarkdown(th, cellText);
+            headTr.appendChild(th);
+          }
+          thead.appendChild(headTr);
+          table.appendChild(thead);
+
+          i += 2;
+          const tbody = document.createElement("tbody");
+          while (i < lines.length) {
+            const rowLine = lines[i];
+            if (!rowLine.trim() || !rowLine.includes("|")) break;
+            const tr = document.createElement("tr");
+            for (const cellText of parseTableCells(rowLine)) {
+              const td = document.createElement("td");
+              td.dir = "auto";
+              appendInlineMarkdown(td, cellText);
+              tr.appendChild(td);
+            }
+            tbody.appendChild(tr);
+            i += 1;
+          }
+          table.appendChild(tbody);
+          wrap.appendChild(table);
+          frag.appendChild(wrap);
+          continue;
+        }
+
+        if (/^>\s?/.test(trimmed)) {
+          const quoteEl = document.createElement("blockquote");
+          const quoteLines = [];
+          while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+            quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+            i += 1;
+          }
+          const qp = document.createElement("p");
+          qp.dir = "auto";
+          appendInlineMarkdown(qp, quoteLines.join(" "));
+          quoteEl.appendChild(qp);
+          frag.appendChild(quoteEl);
+          continue;
+        }
+
+        if (/^\s*[-*•]\s+/.test(line)) {
+          const rootUl = document.createElement("ul");
+          let lastTopLi = null;
+          while (i < lines.length) {
+            const itemMatch = lines[i].match(/^(\s*)[-*•]\s+(.+)$/);
+            if (!itemMatch) break;
+            const indent = itemMatch[1].length;
+            const itemText = itemMatch[2].trim();
+            const li = document.createElement("li");
+            li.dir = "auto";
+            appendInlineMarkdown(li, itemText);
+            if (indent >= 2 && lastTopLi) {
+              let subUl = lastTopLi.querySelector(":scope > ul");
+              if (!subUl) {
+                subUl = document.createElement("ul");
+                lastTopLi.appendChild(subUl);
+              }
+              subUl.appendChild(li);
+            } else {
+              rootUl.appendChild(li);
+              lastTopLi = li;
+            }
+            i += 1;
+          }
+          frag.appendChild(rootUl);
+          continue;
+        }
+
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+          const ol = document.createElement("ol");
+          while (i < lines.length) {
+            const ordMatch = lines[i].match(/^\s*\d+[.)]\s+(.+)$/);
+            if (!ordMatch) break;
+            const li = document.createElement("li");
+            li.dir = "auto";
+            appendInlineMarkdown(li, ordMatch[1].trim());
+            ol.appendChild(li);
+            i += 1;
+          }
+          frag.appendChild(ol);
+          continue;
+        }
+
+        const paraLines = [trimmed];
+        i += 1;
+        while (i < lines.length) {
+          const next = lines[i];
+          const nextTrim = next.trim();
+          if (
+            !nextTrim ||
+            nextTrim.startsWith("```") ||
+            /^(#{1,4})\s+/.test(nextTrim) ||
+            /^(?:-{3,}|\*{3,}|_{3,})$/.test(nextTrim) ||
+            /^>\s?/.test(nextTrim) ||
+            /^\s*[-*•]\s+/.test(next) ||
+            /^\s*\d+[.)]\s+/.test(next) ||
+            (next.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
+          ) {
+            break;
+          }
+          paraLines.push(nextTrim);
+          i += 1;
+        }
+        const p = document.createElement("p");
+        p.dir = "auto";
+        paraLines.forEach((pLine, idx) => {
+          if (idx > 0) p.appendChild(document.createElement("br"));
+          appendInlineMarkdown(p, pLine);
+        });
+        frag.appendChild(p);
+      }
+
+      container.appendChild(frag);
+    }
+
+    function updateModeUI() {
+      const isTwoStep = el.modeSelect.value === "transcribe_then_refine";
+      el.transcribeField.classList.toggle("hidden", !isTwoStep);
+      el.modeHint.textContent = isTwoStep
+        ? "فایل بالای ۱۳ دقیقه روی سکوت برش می‌خورد و با Transcribe (سهمیه بالا و بدون تکرار) پیاده‌سازی می‌شود؛ سپس مدل برتر متن و گویندگان را تمیز و خلاصه می‌کند."
+        : "فایل‌های بالای ۱۲ دقیقه روی نقاط سکوت تقسیم می‌شوند و مدل چندوجهی مستقیماً صوت را می‌شنود و یادداشت می‌سازد.";
+    }
+
+    function populateTemplates(selectEl, items, selected) {
+      selectEl.replaceChildren();
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = item.key;
+        opt.textContent = item.label;
+        if (item.key === selected) opt.selected = true;
+        selectEl.appendChild(opt);
+      }
+    }
+
+    function populateSelect(selectEl, items, selected) {
+      selectEl.replaceChildren();
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = item;
+        opt.textContent = item;
+        if (item === selected) opt.selected = true;
+        selectEl.appendChild(opt);
+      }
+    }
+
+    async function loadInitialState() {
+      const [status, config] = await Promise.all([
+        apiFetch("/api/status"),
+        apiFetch("/api/config")
+      ]);
+
+      el.apiDot.className = "dot " + (status.has_api_key ? "ok" : "err");
+      el.apiLabel.textContent = status.has_api_key ? "کلید API فعال است" : "کلید API در .env یافت نشد";
+      if (status.log_file) el.logFilePath.textContent = status.log_file;
+      if (status.models_updated_at) {
+        el.modelsUpdatedLabel.textContent = `به‌روزرسانی مدل‌ها: ${status.models_updated_at}`;
+      }
+      renderWatcherBtn(status.watcher_running);
+
+      el.modeSelect.value = config.mode || "transcribe_then_refine";
+      populateTemplates(el.templateSelect, status.templates || [], config.template || "meeting_notes");
+      populateTemplates(el.liveTemplateSelect, status.templates || [], config.template || "meeting_notes");
+      populateSelect(el.llmSelect, status.llm_models || [], config.llm_model);
+      populateSelect(el.transcribeSelect, status.transcribe_models || [], config.transcribe_model);
+      populateSelect(
+        el.liveModelSelect,
+        status.live_transcribe_models || ["gemini-3.5-transcribe-live", "gemini-transcribe-live-1"],
+        "gemini-3.5-transcribe-live"
+      );
+      el.concurrencySelect.value = String(config.max_concurrent_jobs || 1);
+      el.diarizationCheckbox.checked = config.enable_diarization !== false;
+      el.fallbackCheckbox.checked = config.auto_fallback !== false;
+      el.meetingContext.value = config.meeting_context || "";
+      el.speakerHints.value = config.speaker_hints || "";
+      el.vocabInput.value = (config.custom_vocabulary || []).join("، ");
+      updateModeUI();
+    }
+
+    function renderWatcherBtn(running) {
+      el.watcherBtn.textContent = running ? "پوشه هوشمند: روشن (توقف)" : "پوشه هوشمند: خاموش (شروع)";
+    }
+
+    function setSelectedFile(file) {
+      state.selectedFile = file || null;
+      if (state.selectedFile) {
+        const mb = (state.selectedFile.size / (1024 * 1024)).toFixed(2);
+        el.selectedName.textContent = `${state.selectedFile.name} (${mb} MB)`;
+        el.selectedBox.classList.remove("hidden");
+        el.startUploadBtn.disabled = false;
+      } else {
+        el.selectedBox.classList.add("hidden");
+        el.startUploadBtn.disabled = true;
+        el.fileInput.value = "";
+      }
+    }
+
+    function renderJobs(jobs) {
+      if (!jobs.length) {
+        el.jobsList.replaceChildren();
+        const empty = document.createElement("div");
+        empty.className = "hint";
+        empty.textContent = "هنوز کاری در صف نیست. یک فایل آپلود کنید یا روی «اسکن پوشه input_audio» بزنید.";
+        el.jobsList.appendChild(empty);
+        return false;
+      }
+
+      const frag = document.createDocumentFragment();
+      let hasActive = false;
+      let newCompletedOutput = null;
+
+      for (const job of jobs) {
+        if (job.status === "queued" || job.status === "processing") {
+          hasActive = true;
+        }
+        if (job.status === "completed" && job.output_filename && !state.knownCompletedJobs.has(job.id)) {
+          state.knownCompletedJobs.add(job.id);
+          newCompletedOutput = job.output_filename;
+        }
+
+        const pct = Math.max(0, Math.min(100, Number(job.percent || 0)));
+        const item = document.createElement("div");
+        item.className = "job-item";
+
+        const top = document.createElement("div");
+        top.className = "job-top";
+
+        const title = document.createElement("span");
+        title.textContent = job.filename;
+
+        const badge = document.createElement("span");
+        badge.className = `badge ${job.status}`;
+        const statusLabels = {
+          queued: "در صف",
+          processing: `در حال پردازش • ${pct}%`,
+          completed: "تکمیل شد • 100%",
+          failed: "خطا"
+        };
+        badge.textContent = statusLabels[job.status] || job.status;
+
+        top.appendChild(title);
+        top.appendChild(badge);
+        item.appendChild(top);
+
+        const track = document.createElement("div");
+        track.className = "progress-track";
+        const fill = document.createElement("div");
+        fill.className = `progress-fill ${job.status}`;
+        fill.style.width = `${job.status === "completed" ? 100 : pct}%`;
+        track.appendChild(fill);
+        item.appendChild(track);
+
+        const msg = document.createElement("div");
+        msg.className = "hint";
+        msg.style.marginTop = "6px";
+        msg.textContent = job.message || "";
+        item.appendChild(msg);
+
+        const meta = document.createElement("div");
+        meta.className = "job-meta-row";
+        const leftMeta = document.createElement("span");
+        const chunkText = job.chunk_index && job.chunk_total
+          ? `قطعه ${job.chunk_index} از ${job.chunk_total} • `
+          : "";
+        leftMeta.textContent = `${chunkText}سپری‌شده: ${formatClock(job.elapsed_sec)}`;
+
+        const rightMeta = document.createElement("span");
+        if (job.status === "processing") {
+          rightMeta.textContent = job.eta_sec !== null && job.eta_sec !== undefined
+            ? `تخمین باقی‌مانده: ~${formatClock(job.eta_sec)}`
+            : "در حال محاسبه زمان باقی‌مانده...";
+        } else if (job.status === "completed") {
+          rightMeta.textContent = job.output_filename ? `خروجی: ${job.output_filename}` : "";
+        }
+        meta.appendChild(leftMeta);
+        meta.appendChild(rightMeta);
+        item.appendChild(meta);
+
+        if (job.live_preview && job.status === "processing") {
+          const preview = document.createElement("div");
+          preview.className = "live-preview";
+          preview.textContent = job.live_preview;
+          item.appendChild(preview);
+        }
+
+        frag.appendChild(item);
+      }
+
+      el.jobsList.replaceChildren(frag);
+      if (newCompletedOutput) {
+        refreshNotes({ autoSelectFile: newCompletedOutput });
+      }
+      return hasActive;
+    }
+
+    async function refreshLogs() {
+      try {
+        const data = await apiFetch("/api/logs?limit=100");
+        const logs = data.logs || [];
+        if (!logs.length) {
+          el.logsBox.textContent = "(لاگی ثبت نشده است)";
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const entry of logs) {
+          const line = document.createElement("div");
+          line.className = `log-line ${entry.level || "INFO"}`;
+
+          const badge = document.createElement("span");
+          badge.className = "log-badge";
+          badge.dir = "ltr";
+          badge.textContent = `[${entry.level || "INFO"}]`;
+
+          const ts = document.createElement("span");
+          ts.className = "log-ts";
+          ts.dir = "ltr";
+          ts.textContent = (entry.ts || "").split(" ").pop() || "";
+
+          const msg = document.createElement("bdi");
+          msg.className = "log-msg";
+          msg.dir = "auto";
+          msg.textContent = entry.message || "";
+
+          line.appendChild(badge);
+          line.appendChild(document.createTextNode(" "));
+          line.appendChild(ts);
+          line.appendChild(document.createTextNode(" — "));
+          line.appendChild(msg);
+          frag.appendChild(line);
+        }
+        el.logsBox.replaceChildren(frag);
+        el.logsBox.scrollTop = el.logsBox.scrollHeight;
+      } catch (_) {}
+    }
+
+    async function pollCycle() {
+      let hasActive = false;
+      try {
+        const data = await apiFetch("/api/jobs");
+        hasActive = renderJobs(data.jobs || []);
+      } catch (_) {}
+      await refreshLogs();
+      clearTimeout(state.pollTimer);
+      state.pollTimer = setTimeout(pollCycle, hasActive ? 2000 : 6000);
+    }
+
+    function getNotePanelRefs(kind) {
+      if (kind === "live") {
+        return {
+          listEl: el.liveNotesList,
+          titleEl: el.liveViewerTitle,
+          viewerEl: el.liveViewerBox,
+          copyBtn: el.liveNoteCopyBtn,
+          dlBtn: el.liveNoteDownloadBtn,
+          delBtn: el.liveNoteDeleteBtn,
+          defaultTitle: "پیش‌نمایش یادداشت جلسه زنده",
+          emptyViewerText: "یکی از یادداشت‌های جلسات زنده را از لیست پایین انتخاب کنید یا یک جلسه زنده جدید ضبط نمایید.",
+          getActive: () => ({ name: state.activeLiveNote, content: state.activeLiveContent }),
+          setActive: (name, content) => {
+            state.activeLiveNote = name;
+            state.activeLiveContent = content;
+          }
+        };
+      }
+      return {
+        listEl: el.notesList,
+        titleEl: el.viewerTitle,
+        viewerEl: el.viewerBox,
+        copyBtn: el.copyNoteBtn,
+        dlBtn: el.downloadBtn,
+        delBtn: el.deleteBtn,
+        defaultTitle: "پیش‌نمایش یادداشت",
+        emptyViewerText: "یکی از خروجی‌های پایین را انتخاب کنید تا متن کامل و خلاصه آن اینجا نمایش داده شود.",
+        getActive: () => ({ name: state.activeFileNote, content: state.activeFileContent }),
+        setActive: (name, content) => {
+          state.activeFileNote = name;
+          state.activeFileContent = content;
+        }
+      };
+    }
+
+    function resetNoteViewer(kind) {
+      const refs = getNotePanelRefs(kind);
+      refs.setActive(null, "");
+      refs.titleEl.textContent = refs.defaultTitle;
+      refs.viewerEl.textContent = refs.emptyViewerText;
+      refs.copyBtn.disabled = true;
+      refs.dlBtn.disabled = true;
+      refs.delBtn.disabled = true;
+    }
+
+    async function openNoteForTab(kind, filename) {
+      const refs = getNotePanelRefs(kind);
+      const data = await apiFetch(`/api/notes/${encodeURIComponent(filename)}`);
+      const content = data.content || "";
+      refs.setActive(data.filename, content);
+      refs.titleEl.textContent = data.filename;
+      renderMarkdownToElement(refs.viewerEl, content);
+
+      refs.copyBtn.disabled = false;
+      refs.dlBtn.disabled = false;
+      refs.delBtn.disabled = false;
+
+      for (const btn of refs.listEl.querySelectorAll(".note-row")) {
+        btn.classList.toggle("active", btn.dataset.filename === data.filename);
+      }
+    }
+
+    function renderNotesList(kind, notes, emptyText) {
+      const refs = getNotePanelRefs(kind);
+      const activeName = refs.getActive().name;
+      refs.listEl.replaceChildren();
+
+      if (!notes.length) {
+        const empty = document.createElement("div");
+        empty.className = "hint";
+        empty.textContent = emptyText;
+        refs.listEl.appendChild(empty);
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      for (const note of notes) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "note-row" + (activeName === note.filename ? " active" : "");
+        btn.dataset.filename = note.filename;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = note.filename;
+
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "note-meta";
+        const kb = Math.max(1, Math.round(note.size_bytes / 1024));
+        metaSpan.textContent = `${note.modified_at} • ${kb} KB`;
+
+        btn.appendChild(nameSpan);
+        btn.appendChild(metaSpan);
+        btn.addEventListener("click", () => openNoteForTab(kind, note.filename));
+        frag.appendChild(btn);
+      }
+      refs.listEl.appendChild(frag);
+    }
+
+    async function refreshNotes({ autoSelectFile = null, autoSelectLive = null } = {}) {
+      const data = await apiFetch("/api/notes");
+      const allNotes = data.notes || [];
+      const fileNotes = allNotes.filter((n) => n.source !== "live");
+      const liveNotes = allNotes.filter((n) => n.source === "live");
+
+      renderNotesList("file", fileNotes, "هنوز خروجی‌ای از فایل صوتی ساخته نشده است.");
+      renderNotesList("live", liveNotes, "هنوز یادداشتی از جلسات زنده ذخیره نشده است.");
+
+      if (autoSelectFile) {
+        await openNoteForTab("file", autoSelectFile);
+      } else if (!state.activeFileNote && fileNotes.length) {
+        await openNoteForTab("file", fileNotes[0].filename);
+      } else if (state.activeFileNote && !fileNotes.some((n) => n.filename === state.activeFileNote)) {
+        resetNoteViewer("file");
+      }
+
+      if (autoSelectLive) {
+        await openNoteForTab("live", autoSelectLive);
+      } else if (!state.activeLiveNote && liveNotes.length) {
+        await openNoteForTab("live", liveNotes[0].filename);
+      } else if (state.activeLiveNote && !liveNotes.some((n) => n.filename === state.activeLiveNote)) {
+        resetNoteViewer("live");
+      }
+    }
+
+    async function copyToClipboard(text, successMsg) {
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg);
+    }
+
+    function bindNoteActions(kind) {
+      const refs = getNotePanelRefs(kind);
+      refs.copyBtn.addEventListener("click", async () => {
+        const { name, content } = refs.getActive();
+        if (!name) return;
+        const cleanText = (refs.viewerEl.innerText || content || "").trim();
+        await copyToClipboard(cleanText, "متن یادداشت کپی شد!");
+      });
+
+      refs.dlBtn.addEventListener("click", () => {
+        const { name } = refs.getActive();
+        if (!name) return;
+        window.location.href = `/api/notes/${encodeURIComponent(name)}/download`;
+      });
+
+      refs.delBtn.addEventListener("click", async () => {
+        const { name } = refs.getActive();
+        if (!name) return;
+        if (!confirm(`آیا فایل «${name}» حذف شود؟`)) return;
+        try {
+          await apiFetch(`/api/notes/${encodeURIComponent(name)}`, { method: "DELETE" });
+          showToast("فایل حذف شد.");
+          resetNoteViewer(kind);
+          await refreshNotes();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+
+    bindNoteActions("file");
+    bindNoteActions("live");
+
+    el.modeSelect.addEventListener("change", updateModeUI);
+
+    el.dropzone.addEventListener("click", () => el.fileInput.click());
+    el.dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.fileInput.click();
+      }
+    });
+    el.dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      el.dropzone.classList.add("dragover");
+    });
+    el.dropzone.addEventListener("dragleave", () => el.dropzone.classList.remove("dragover"));
+    el.dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      el.dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        setSelectedFile(e.dataTransfer.files[0]);
+      }
+    });
+    el.fileInput.addEventListener("change", () => {
+      if (el.fileInput.files && el.fileInput.files[0]) {
+        setSelectedFile(el.fileInput.files[0]);
+      }
+    });
+    el.clearFileBtn.addEventListener("click", () => setSelectedFile(null));
+
+    el.startUploadBtn.addEventListener("click", async () => {
+      if (!state.selectedFile) return;
+      el.startUploadBtn.disabled = true;
+      try {
+        const fd = new FormData();
+        fd.append("file", state.selectedFile);
+        fd.append("mode", el.modeSelect.value);
+        fd.append("template", el.templateSelect.value);
+        fd.append("llm_model", el.llmSelect.value);
+        fd.append("transcribe_model", el.transcribeSelect.value);
+        fd.append("enable_diarization", String(el.diarizationCheckbox.checked));
+        fd.append("auto_fallback", String(el.fallbackCheckbox.checked));
+        fd.append("meeting_context", el.meetingContext.value);
+        fd.append("speaker_hints", el.speakerHints.value);
+        fd.append("custom_vocabulary", el.vocabInput.value);
+
+        const res = await apiFetch("/api/upload", { method: "POST", body: fd });
+        showToast(`فایل «${res.filename}» در صف پردازش قرار گرفت.`);
+        setSelectedFile(null);
+        await pollCycle();
+      } catch (err) {
+        showToast(err.message);
+        el.startUploadBtn.disabled = false;
+      }
+    });
+
+    el.saveConfigBtn.addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: el.modeSelect.value,
+            template: el.templateSelect.value,
+            llm_model: el.llmSelect.value,
+            transcribe_model: el.transcribeSelect.value,
+            max_concurrent_jobs: Number(el.concurrencySelect.value),
+            enable_diarization: el.diarizationCheckbox.checked,
+            auto_fallback: el.fallbackCheckbox.checked,
+            meeting_context: el.meetingContext.value,
+            speaker_hints: el.speakerHints.value,
+            custom_vocabulary: el.vocabInput.value
+          })
+        });
+        showToast("تنظیمات پیش‌فرض با موفقیت ذخیره شد.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    el.watcherBtn.addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/watcher/toggle", { method: "POST" });
+        renderWatcherBtn(res.watcher_running);
+        showToast(res.watcher_running ? "پایش خودکار پوشه روشن شد." : "پایش خودکار پوشه متوقف شد.");
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    el.scanBtn.addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/scan", { method: "POST" });
+        if (res.queued_count > 0) {
+          showToast(`${res.queued_count} فایل جدید از input_audio در صف قرار گرفت.`);
+          await pollCycle();
+        } else {
+          showToast("فایل جدید پردازش‌نشده‌ای در پوشه input_audio نیست.");
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    el.refreshModelsBtn.addEventListener("click", async () => {
+      el.refreshModelsBtn.disabled = true;
+      try {
+        const curLlm = el.llmSelect.value;
+        const curTrn = el.transcribeSelect.value;
+        const res = await apiFetch("/api/models/refresh", { method: "POST" });
+        populateSelect(el.llmSelect, res.llm_models || [], curLlm);
+        populateSelect(el.transcribeSelect, res.transcribe_models || [], curTrn);
+        if (res.live_transcribe_models) {
+          populateSelect(el.liveModelSelect, res.live_transcribe_models, el.liveModelSelect.value);
+        }
+        if (res.updated_at) {
+          el.modelsUpdatedLabel.textContent = `به‌روزرسانی مدل‌ها: ${res.updated_at}`;
+        }
+        showToast("لیست مدل‌ها از API جمنای به‌روزرسانی شد.");
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        el.refreshModelsBtn.disabled = false;
+      }
+    });
+
+    el.refreshLogsBtn.addEventListener("click", refreshLogs);
+    el.clearLogsBtn.addEventListener("click", async () => {
+      await apiFetch("/api/logs/clear", { method: "POST" });
+      el.logsBox.textContent = "(نمایش لاگ پاک شد — فایل app/logs/app.log روی دیسک محفوظ است)";
+    });
+
+    function switchTab(tabName) {
+      el.tabFiles.classList.toggle("active", tabName === "files");
+      el.tabLive.classList.toggle("active", tabName === "live");
+      el.tabGuide.classList.toggle("active", tabName === "guide");
+      el.panelFiles.classList.toggle("hidden", tabName !== "files");
+      el.panelLive.classList.toggle("hidden", tabName !== "live");
+      el.panelGuide.classList.toggle("hidden", tabName !== "guide");
+    }
+
+    function populateAudioDevices(selectEl, list, emptyMsg) {
+      selectEl.replaceChildren();
+      if (!list || !list.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = emptyMsg;
+        selectEl.appendChild(opt);
+        return;
+      }
+      for (const dev of list) {
+        const opt = document.createElement("option");
+        opt.value = String(dev.index);
+        opt.textContent = dev.is_default ? `${dev.name} (پیش‌فرض)` : dev.name;
+        if (dev.is_default) opt.selected = true;
+        selectEl.appendChild(opt);
+      }
+    }
+
+    async function loadAudioDevices() {
+      try {
+        const data = await apiFetch("/api/live/devices");
+        populateAudioDevices(el.liveMicSelect, data.microphones, "میکروفونی یافت نشد");
+        populateAudioDevices(el.liveLoopbackSelect, data.loopbacks, "خروجی اسپیکر یافت نشد");
+        if (!data.available && data.error) {
+          showToast(`خطا در شناسایی دستگاه‌های صدا: ${data.error}`);
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function updateLiveSourceFields() {
+      const src = el.liveSource.value;
+      el.liveMicSelect.disabled = src === "system";
+      el.liveLoopbackSelect.disabled = src === "mic";
+    }
+
+    function renderLiveSnapshot(snap) {
+      liveState.lastSnapshot = snap;
+      const st = snap.status || "idle";
+      const active = ["connecting", "listening", "reconnecting", "summarizing"].includes(st);
+
+      el.liveTabDot.classList.toggle("active", active);
+      el.liveStartBtn.disabled = active;
+      el.liveStopBtn.disabled = !["connecting", "listening", "reconnecting"].includes(st);
+
+      el.micMeter.style.width = `${Math.max(0, Math.min(100, snap.mic_level || 0))}%`;
+      el.sysMeter.style.width = `${Math.max(0, Math.min(100, snap.system_level || 0))}%`;
+
+      const statusMap = {
+        idle: "آماده",
+        connecting: "در حال اتصال به جمنای...",
+        listening: "در حال گوش دادن و تبدیل زنده",
+        reconnecting: "در حال تمدید خودکار اتصال...",
+        summarizing: "در حال ساخت یادداشت و خلاصه نهایی...",
+        error: "خطا"
+      };
+      const recon = snap.reconnect_count ? ` • تمدید: ${snap.reconnect_count}` : "";
+      const errPart = snap.error ? ` • ${snap.error}` : "";
+      el.liveStatusBar.textContent =
+        `وضعیت: ${statusMap[st] || st} • زمان: ${formatClock(snap.elapsed_sec || 0)} • کلمات: ${snap.word_count || 0}${recon}${errPart}`;
+
+      const hasFinal = Boolean((snap.final_text || "").trim());
+      const hasInterim = Boolean((snap.interim_text || "").trim());
+      el.liveCopyBtn.disabled = !hasFinal;
+
+      const box = el.liveTranscriptBox;
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      box.replaceChildren();
+      if (!hasFinal && !hasInterim) {
+        box.textContent = active
+          ? "در حال شنیدن... صحبت کنید تا متن زنده اینجا ظاهر شود."
+          : "روی «شروع تبدیل زنده» بزنید تا صحبت‌های جلسه هم‌زمان اینجا نوشته شود...";
+      } else {
+        if (hasFinal) {
+          const finalNode = document.createElement("span");
+          finalNode.textContent = snap.final_text;
+          box.appendChild(finalNode);
+        }
+        if (hasInterim) {
+          if (hasFinal) box.appendChild(document.createTextNode(" "));
+          const interNode = document.createElement("span");
+          interNode.className = "live-interim";
+          interNode.textContent = snap.interim_text;
+          box.appendChild(interNode);
+        }
+      }
+      if (atBottom) box.scrollTop = box.scrollHeight;
+
+      if (snap.output_note_filename && snap.output_note_filename !== liveState.lastGeneratedNote) {
+        liveState.lastGeneratedNote = snap.output_note_filename;
+        refreshNotes({ autoSelectLive: snap.output_note_filename });
+        showToast(`یادداشت جلسه زنده آماده شد: ${snap.output_note_filename}`);
+      }
+    }
+
+    function connectLiveWebSocket() {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws/live`);
+      liveState.ws = ws;
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          renderLiveSnapshot(data);
+        } catch (_) {}
+      };
+      ws.onclose = () => {
+        setTimeout(connectLiveWebSocket, 2500);
+      };
+    }
+
+    el.tabFiles.addEventListener("click", () => switchTab("files"));
+    el.tabLive.addEventListener("click", () => switchTab("live"));
+    el.tabGuide.addEventListener("click", () => switchTab("guide"));
+    el.liveSource.addEventListener("change", updateLiveSourceFields);
+    el.refreshDevicesBtn.addEventListener("click", loadAudioDevices);
+
+    el.liveStartBtn.addEventListener("click", async () => {
+      el.liveStartBtn.disabled = true;
+      liveState.lastGeneratedNote = null;
+      try {
+        const micVal = el.liveMicSelect.value;
+        const loopVal = el.liveLoopbackSelect.value;
+        const res = await apiFetch("/api/live/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_title: el.liveTitle.value,
+            source_mode: el.liveSource.value,
+            mic_index: micVal !== "" ? Number(micVal) : null,
+            loopback_index: loopVal !== "" ? Number(loopVal) : null,
+            live_model: el.liveModelSelect.value,
+            live_mode: el.liveModeSelect.value,
+            template: el.liveTemplateSelect.value,
+            llm_model: el.llmSelect.value,
+            custom_vocabulary: el.vocabInput.value,
+            speaker_hints: el.speakerHints.value,
+            meeting_context: el.meetingContext.value,
+            save_audio: el.liveSaveAudio.checked,
+            auto_summarize: el.liveAutoSummarize.checked
+          })
+        });
+        renderLiveSnapshot(res);
+        showToast("تبدیل زنده جلسه شروع شد!");
+      } catch (err) {
+        showToast(err.message);
+        el.liveStartBtn.disabled = false;
+      }
+    });
+
+    el.liveStopBtn.addEventListener("click", async () => {
+      el.liveStopBtn.disabled = true;
+      try {
+        showToast("در حال پایان جلسه زنده و آماده‌سازی خروجی...");
+        const res = await apiFetch("/api/live/stop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ generate_note: el.liveAutoSummarize.checked })
+        });
+        renderLiveSnapshot(res);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
+    el.liveCopyBtn.addEventListener("click", async () => {
+      const txt = liveState.lastSnapshot?.final_text || "";
+      if (!txt) return;
+      await copyToClipboard(txt, "متن کامل جلسه زنده کپی شد!");
+    });
+
+    (async () => {
+      try {
+        await loadInitialState();
+        updateLiveSourceFields();
+        await Promise.all([pollCycle(), refreshNotes(), loadAudioDevices()]);
+        connectLiveWebSocket();
+      } catch (err) {
+        showToast(err.message);
+      }
+    })();
+  </script>
+</body>
+</html>
