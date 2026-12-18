@@ -737,10 +737,17 @@
 
     .card h2 { margin: 0 0 12px; font-size: 1rem; }
 
-    button.btn,
-    .card button,
-    .chat-pane button {
+    button {
       font-family: inherit;
+    }
+
+    :where(
+      button.btn,
+      .card button:not(.tip-trigger, .dash-item-main, .note-row, .source-chip-remove),
+      .stat-card button:not(.tip-trigger),
+      .dash-alert button:not(.tip-trigger),
+      .chat-pane button:not(.tip-trigger)
+    ) {
       font-size: 0.84rem;
       font-weight: 600;
       border-radius: 9px;
@@ -751,8 +758,13 @@
       cursor: pointer;
     }
 
-    .card button:hover:not(:disabled),
-    .chat-pane button:hover:not(:disabled) {
+    :where(
+      button.btn,
+      .card button:not(.tip-trigger, .dash-item-main, .note-row, .source-chip-remove),
+      .stat-card button:not(.tip-trigger),
+      .dash-alert button:not(.tip-trigger),
+      .chat-pane button:not(.tip-trigger)
+    ):hover:not(:disabled) {
       filter: brightness(0.95);
     }
 
