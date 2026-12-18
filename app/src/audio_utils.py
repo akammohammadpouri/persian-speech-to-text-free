@@ -24,8 +24,11 @@ DIRECT_COMPATIBLE_EXTS = set(MIME_BY_EXT.keys())
 UNCOMPRESSED_EXTS = {".wav", ".flac", ".aiff"}
 MAX_DIRECT_BYTES = 25 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 5 * 1024 * 1024
+QUIET_AUDIO_THRESHOLD_DB = -25.0
+AUDIO_NORM_FILTER = "highpass=f=80,dynaudnorm=f=150:g=15:p=0.9"
 
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_MEAN_VOL_RE = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
 _SILENCE_START_RE = re.compile(r"silence_start:\s*([0-9]+(?:\.[0-9]+)?)")
 _SILENCE_END_RE = re.compile(r"silence_end:\s*([0-9]+(?:\.[0-9]+)?)")
 
@@ -72,44 +75,74 @@ def format_duration(seconds: float) -> str:
     return f"{mins:02d}:{secs:02d}"
 
 
+def measure_mean_volume_db(audio_path: Path) -> float | None:
+    """Measure average loudness in dBFS via ffmpeg volumedetect, returning None if unavailable."""
+    proc = _run_ffmpeg(
+        [
+            "-i",
+            str(audio_path),
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ]
+    )
+    match = _MEAN_VOL_RE.search(proc.stderr or "")
+    if not match:
+        return None
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
 def prepare_audio_for_api(input_path: Path, work_dir: Path) -> tuple[Path, str, float]:
-    """Prepare audio for Gemini API upload, converting video/large files to 16kHz mono MP3."""
+    """Prepare audio for Gemini API upload, normalizing quiet files and converting large/video files."""
     logger = get_logger()
     work_dir.mkdir(parents=True, exist_ok=True)
     duration = get_audio_duration(input_path)
     ext = input_path.suffix.lower()
     size_bytes = input_path.stat().st_size
     orig_mb = size_bytes / (1024 * 1024)
+    mean_db = measure_mean_volume_db(input_path)
 
+    vol_note = f" | میانگین صدا: {mean_db:.1f} dB" if mean_db is not None else ""
     logger.info(
-        "بررسی فایل ورودی: %s | مدت: %s (%.1f ثانیه) | حجم: %.2f MB",
+        "بررسی فایل ورودی: %s | مدت: %s (%.1f ثانیه) | حجم: %.2f MB%s",
         input_path.name,
         format_duration(duration),
         duration,
         orig_mb,
+        vol_note,
     )
 
+    needs_norm = mean_db is not None and mean_db < QUIET_AUDIO_THRESHOLD_DB
     needs_uncompressed_compress = ext in UNCOMPRESSED_EXTS and size_bytes > MAX_UNCOMPRESSED_BYTES
-    if ext in DIRECT_COMPATIBLE_EXTS and size_bytes <= MAX_DIRECT_BYTES and not needs_uncompressed_compress:
+    if (
+        ext in DIRECT_COMPATIBLE_EXTS
+        and size_bytes <= MAX_DIRECT_BYTES
+        and not needs_uncompressed_compress
+        and not needs_norm
+    ):
         return input_path, MIME_BY_EXT[ext], duration
 
     prepared_path = work_dir / "prepared.mp3"
-    logger.info("در حال تبدیل و بهینه‌سازی فایل به MP3 مونو 16kHz (48kbps)...")
-    proc = _run_ffmpeg(
-        [
-            "-y",
-            "-i",
-            str(input_path),
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-b:a",
-            "48k",
-            str(prepared_path),
-        ]
-    )
+    if needs_norm:
+        logger.info(
+            "صدای فایل ضعیف است (%.1f dB < %.1f dB)؛ در حال تقویت داینامیک و تبدیل به MP3 مونو 16kHz (48kbps)...",
+            mean_db,
+            QUIET_AUDIO_THRESHOLD_DB,
+        )
+    else:
+        logger.info("در حال تبدیل و بهینه‌سازی فایل به MP3 مونو 16kHz (48kbps)...")
+
+    ff_args = ["-y", "-i", str(input_path), "-vn"]
+    if needs_norm:
+        ff_args.extend(["-af", AUDIO_NORM_FILTER])
+    ff_args.extend(["-ac", "1", "-ar", "16000", "-b:a", "48k", str(prepared_path)])
+
+    proc = _run_ffmpeg(ff_args)
     if proc.returncode != 0 or not prepared_path.exists():
         raise RuntimeError(
             f"خطا در تبدیل فرمت فایل {input_path.name}: {(proc.stderr or '')[-400:]}"

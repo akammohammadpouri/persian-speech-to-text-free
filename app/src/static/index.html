@@ -861,8 +861,8 @@
                 <div class="field">
                   <label for="live-mode-select">حالت رونویسی زنده</label>
                   <select id="live-mode-select">
-                    <option value="SMART">SMART — هوشمند، تمیز و علائم نگارشی (پیشنهادی)</option>
-                    <option value="VERBATIM">VERBATIM — کلمه‌به‌کلمه خام</option>
+                    <option value="VERBATIM" selected>VERBATIM — کلمه‌به‌کلمه کامل و امن برای جلسه (پیشنهادی)</option>
+                    <option value="SMART">SMART — ویرایش هوشمند در لحظه (مناسب دیکته کوتاه)</option>
                   </select>
                 </div>
 
@@ -884,6 +884,10 @@
                   <label class="checkbox-row">
                     <input type="checkbox" id="live-auto-summarize" checked>
                     <span>ساخت خودکار یادداشت و خلاصه پس از توقف</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input type="checkbox" id="live-retranscribe" checked>
+                    <span>بازشنوایی دقیق دوگذری (Two-Pass) پس از توقف برای بیشترین دقت و تفکیک گویندگان</span>
                   </label>
                 </div>
               </div>
@@ -1056,6 +1060,7 @@
       liveTemplateSelect: document.getElementById("live-template-select"),
       liveSaveAudio: document.getElementById("live-save-audio"),
       liveAutoSummarize: document.getElementById("live-auto-summarize"),
+      liveRetranscribe: document.getElementById("live-retranscribe"),
       micMeter: document.getElementById("mic-meter"),
       sysMeter: document.getElementById("sys-meter"),
       liveStartBtn: document.getElementById("live-start-btn"),
@@ -1900,7 +1905,7 @@
     function renderLiveSnapshot(snap) {
       liveState.lastSnapshot = snap;
       const st = snap.status || "idle";
-      const active = ["connecting", "listening", "reconnecting", "summarizing"].includes(st);
+      const active = ["connecting", "listening", "reconnecting", "retranscribing", "summarizing"].includes(st);
 
       el.liveTabDot.classList.toggle("active", active);
       el.liveStartBtn.disabled = active;
@@ -1914,6 +1919,7 @@
         connecting: "در حال اتصال به جمنای...",
         listening: "در حال گوش دادن و تبدیل زنده",
         reconnecting: "در حال تمدید خودکار اتصال...",
+        retranscribing: "گذر دوم: بازشنوایی دقیق صوت و تفکیک گویندگان...",
         summarizing: "در حال ساخت یادداشت و خلاصه نهایی...",
         error: "خطا"
       };
@@ -1975,6 +1981,9 @@
     el.tabLive.addEventListener("click", () => switchTab("live"));
     el.tabGuide.addEventListener("click", () => switchTab("guide"));
     el.liveSource.addEventListener("change", updateLiveSourceFields);
+    el.liveSaveAudio.addEventListener("change", () => {
+      el.liveRetranscribe.disabled = !el.liveSaveAudio.checked;
+    });
     el.refreshDevicesBtn.addEventListener("click", loadAudioDevices);
 
     el.liveStartBtn.addEventListener("click", async () => {
@@ -1999,7 +2008,8 @@
             speaker_hints: el.speakerHints.value,
             meeting_context: el.meetingContext.value,
             save_audio: el.liveSaveAudio.checked,
-            auto_summarize: el.liveAutoSummarize.checked
+            auto_summarize: el.liveAutoSummarize.checked,
+            high_accuracy_retranscribe: el.liveSaveAudio.checked && el.liveRetranscribe.checked
           })
         });
         renderLiveSnapshot(res);

@@ -349,7 +349,7 @@ class LiveStartRequest(BaseModel):
     mic_index: int | None = None
     loopback_index: int | None = None
     live_model: str = "gemini-3.5-transcribe-live"
-    live_mode: str = "SMART"
+    live_mode: str = "VERBATIM"
     template: str = "meeting_notes"
     llm_model: str | None = None
     language_code: str = "fa-IR"
@@ -358,6 +358,7 @@ class LiveStartRequest(BaseModel):
     meeting_context: str | None = None
     save_audio: bool = True
     auto_summarize: bool = True
+    high_accuracy_retranscribe: bool = True
 
 
 class LiveStopRequest(BaseModel):

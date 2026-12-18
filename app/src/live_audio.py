@@ -135,6 +135,9 @@ def _resample_to_16k_mono(pcm_bytes: bytes, src_rate: int, channels: int) -> np.
         mono = samples
 
     if src_rate > 0 and src_rate != TARGET_RATE and len(mono) > 0:
+        if src_rate > TARGET_RATE * 1.2 and len(mono) >= 5:
+            kernel = np.array([0.1, 0.2, 0.4, 0.2, 0.1], dtype=np.float32)
+            mono = np.convolve(mono, kernel, mode="same").astype(np.float32)
         target_len = max(1, int(round(len(mono) * TARGET_RATE / float(src_rate))))
         x_old = np.linspace(0.0, 1.0, len(mono), endpoint=False)
         x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
@@ -147,6 +150,74 @@ def _calc_level(arr: np.ndarray) -> int:
         return 0
     rms = float(np.sqrt(np.mean(arr * arr)))
     return max(0, min(100, int(round(rms * 420.0))))
+
+
+def _soft_limit(arr: np.ndarray, threshold: float = 0.80, ceiling: float = 0.98) -> np.ndarray:
+    """Apply smooth tanh soft-knee limiting above threshold without distorting quiet speech."""
+    if len(arr) == 0:
+        return arr
+    headroom = max(1e-4, ceiling - threshold)
+    mag = np.abs(arr)
+    limited = np.where(
+        mag > threshold,
+        np.sign(arr) * (threshold + headroom * np.tanh((mag - threshold) / headroom)),
+        arr,
+    )
+    return limited.astype(np.float32)
+
+
+class _ChannelAGC:
+    """Noise-floor-gated automatic gain control with smooth DC removal and soft limiting."""
+
+    def __init__(
+        self,
+        target_rms: float = 0.10,
+        speech_rms_floor: float = 0.0018,
+        min_gain: float = 1.0,
+        max_gain: float = 12.0,
+        idle_gain: float = 2.5,
+        attack: float = 0.55,
+        release: float = 0.25,
+        idle_decay: float = 0.03,
+    ) -> None:
+        self.target_rms = target_rms
+        self.speech_rms_floor = speech_rms_floor
+        self.min_gain = min_gain
+        self.max_gain = max_gain
+        self.idle_gain = idle_gain
+        self.attack = attack
+        self.release = release
+        self.idle_decay = idle_decay
+        self._dc = 0.0
+        self._noise_floor = speech_rms_floor
+        self.gain = idle_gain
+
+    def reset(self) -> None:
+        """Reset tracked DC offset, adaptive noise floor, and gain back to idle baseline."""
+        self._dc = 0.0
+        self._noise_floor = self.speech_rms_floor
+        self.gain = self.idle_gain
+
+    def process(self, arr: np.ndarray) -> np.ndarray:
+        """Remove DC offset, adapt gain using an adaptive noise floor, and soft-limit peaks."""
+        if len(arr) == 0:
+            return arr
+        self._dc = 0.95 * self._dc + 0.05 * float(np.mean(arr))
+        centered = arr - np.float32(self._dc)
+        rms = float(np.sqrt(np.mean(centered * centered)))
+        if rms < self._noise_floor:
+            self._noise_floor = max(0.0005, 0.85 * self._noise_floor + 0.15 * rms)
+        elif rms < max(self._noise_floor * 4.0, 0.012):
+            self._noise_floor = min(0.025, 0.96 * self._noise_floor + 0.04 * rms)
+        active_thresh = max(self.speech_rms_floor, self._noise_floor * 1.8)
+        if rms >= active_thresh:
+            desired = min(self.max_gain, max(self.min_gain, self.target_rms / rms))
+            alpha = self.attack if desired < self.gain else self.release
+            self.gain += (desired - self.gain) * alpha
+        else:
+            idle_target = min(self.idle_gain, max(1.0, 0.015 / max(self._noise_floor, 0.001)))
+            self.gain += (idle_target - self.gain) * self.idle_decay
+        return _soft_limit(centered * np.float32(self.gain))
 
 
 class DualAudioCapture:
@@ -174,14 +245,39 @@ class DualAudioCapture:
         self._sys_level = 0
         self._mic_last_ts = 0.0
         self._sys_last_ts = 0.0
+        self._mic_agc = _ChannelAGC(
+            target_rms=0.10,
+            speech_rms_floor=0.0018,
+            min_gain=1.0,
+            max_gain=12.0,
+            idle_gain=2.5,
+        )
+        self._sys_agc = _ChannelAGC(
+            target_rms=0.10,
+            speech_rms_floor=0.0018,
+            min_gain=1.0,
+            max_gain=4.0,
+            idle_gain=1.0,
+        )
         self._stop_event = threading.Event()
         self._mixer_thread: threading.Thread | None = None
 
     def _resolve_device_info(self, pa: pyaudio.PyAudio, dev_index: int | None, is_loopback: bool) -> dict[str, Any]:
         if dev_index is not None:
-            return pa.get_device_info_by_index(int(dev_index))
+            info = pa.get_device_info_by_index(int(dev_index))
+            if not is_loopback or info.get("isLoopbackDevice"):
+                return info
+            get_logger().warning(
+                "دستگاه انتخاب‌شده (%s) خروجی Loopback نیست؛ استفاده از خروجی پیش‌فرض سیستم...",
+                info.get("name", dev_index),
+            )
         if is_loopback:
-            return pa.get_default_wasapi_loopback()
+            try:
+                return pa.get_default_wasapi_loopback()
+            except Exception:
+                for info in pa.get_loopback_device_info_generator():
+                    return info
+                raise
         return pa.get_default_input_device_info()
 
     def _open_stream(
@@ -198,16 +294,13 @@ class DualAudioCapture:
             if in_data and not self._stop_event.is_set():
                 mono = _resample_to_16k_mono(in_data, rate, channels)
                 if len(mono) > 0:
-                    lvl = _calc_level(mono)
                     now = time.monotonic()
                     with self._buf_lock:
                         if is_mic:
                             self._mic_buf.extend(mono.tolist())
-                            self._mic_level = max(lvl, int(self._mic_level * 0.5))
                             self._mic_last_ts = now
                         else:
                             self._sys_buf.extend(mono.tolist())
-                            self._sys_level = max(lvl, int(self._sys_level * 0.5))
                             self._sys_last_ts = now
             return (None, pyaudio.paContinue)
 
@@ -246,29 +339,46 @@ class DualAudioCapture:
 
             now = time.monotonic()
             with self._buf_lock:
+                has_mic = self._mic_stream is not None
+                has_sys = self._sys_stream is not None
                 mic_arr = (
                     self._pop_frame(self._mic_buf, FRAME_SAMPLES)
-                    if self._mic_stream is not None
+                    if has_mic
                     else np.zeros(FRAME_SAMPLES, dtype=np.float32)
                 )
                 sys_arr = (
                     self._pop_frame(self._sys_buf, FRAME_SAMPLES)
-                    if self._sys_stream is not None
+                    if has_sys
                     else np.zeros(FRAME_SAMPLES, dtype=np.float32)
                 )
-                if now - self._mic_last_ts > 0.25:
-                    self._mic_level = int(self._mic_level * 0.4)
-                if now - self._sys_last_ts > 0.25:
-                    self._sys_level = int(self._sys_level * 0.4)
-                m_lvl = self._mic_level if self._mic_stream is not None else 0
-                s_lvl = self._sys_level if self._sys_stream is not None else 0
+                mic_active = has_mic and (now - self._mic_last_ts <= 0.25)
+                sys_active = has_sys and (now - self._sys_last_ts <= 0.25)
+
+            mic_proc = self._mic_agc.process(mic_arr) if has_mic else mic_arr
+            sys_proc = self._sys_agc.process(sys_arr) if has_sys else sys_arr
+
+            if has_mic:
+                raw_m = _calc_level(mic_proc) if mic_active else 0
+                self._mic_level = max(raw_m, int(self._mic_level * 0.4))
+                m_lvl = self._mic_level
+            else:
+                self._mic_level = 0
+                m_lvl = 0
+
+            if has_sys:
+                raw_s = _calc_level(sys_proc) if sys_active else 0
+                self._sys_level = max(raw_s, int(self._sys_level * 0.4))
+                s_lvl = self._sys_level
+            else:
+                self._sys_level = 0
+                s_lvl = 0
 
             if self.source_mode == "both":
-                mixed = np.clip((mic_arr + sys_arr) * 0.9, -1.0, 1.0)
+                mixed = _soft_limit(mic_proc + sys_proc)
             elif self.source_mode == "system":
-                mixed = np.clip(sys_arr, -1.0, 1.0)
+                mixed = np.clip(sys_proc, -1.0, 1.0)
             else:
-                mixed = np.clip(mic_arr, -1.0, 1.0)
+                mixed = np.clip(mic_proc, -1.0, 1.0)
 
             pcm_bytes = (mixed * 32767.0).astype(np.int16).tobytes()
             if self.on_pcm_frame is not None:
@@ -278,6 +388,8 @@ class DualAudioCapture:
         """Open selected audio capture streams and start the 100ms mixer thread."""
         logger = get_logger()
         self._stop_event.clear()
+        self._mic_agc.reset()
+        self._sys_agc.reset()
         pa = pyaudio.PyAudio()
         self._pa = pa
         try:

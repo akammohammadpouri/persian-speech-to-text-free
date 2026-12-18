@@ -37,6 +37,10 @@ class RepetitionLoopError(RuntimeError):
     """Raised when a model gets stuck repeating the same phrase consecutively."""
 
 
+class EmptyStreamError(RuntimeError):
+    """Raised when a streaming interaction finishes without producing any text."""
+
+
 def _has_repetition_loop(text: str) -> bool:
     """Return True if the tail of streamed text contains 5+ consecutive repetitions of a phrase."""
     if len(text) < 60:
@@ -75,6 +79,8 @@ def _classify_error(exc: Exception) -> tuple[str, bool, str]:
     """Return (code_label, is_retryable, short_detail)."""
     if isinstance(exc, RepetitionLoopError):
         return "REPETITION_LOOP", False, str(exc)
+    if isinstance(exc, EmptyStreamError):
+        return "EMPTY_STREAM", False, str(exc)
 
     msg = str(exc)
     lower = msg.lower()
@@ -90,9 +96,21 @@ def _classify_error(exc: Exception) -> tuple[str, bool, str]:
         if is_daily:
             return "429_DAILY", False, short
         return "429", True, short
-    if "503" in msg or "UNAVAILABLE" in upper:
+    if (
+        "503" in msg
+        or "UNAVAILABLE" in upper
+        or "service_unavailable" in lower
+        or "high demand" in lower
+        or "overloaded" in lower
+    ):
         return "503", True, short
-    if "504" in msg or "500" in msg or "INTERNAL" in upper:
+    if (
+        "504" in msg
+        or "500" in msg
+        or "INTERNAL" in upper
+        or "stream error" in lower
+        or "cancelled" in lower
+    ):
         return "5xx", True, short
     if any(tok in lower for tok in ("timed out", "timeout", "remoteprotocol", "connection", "reset")):
         return "NETWORK", True, short
@@ -104,7 +122,7 @@ def _classify_error(exc: Exception) -> tuple[str, bool, str]:
 
 
 def _friendly_api_error(exc: Exception) -> RuntimeError:
-    if isinstance(exc, RepetitionLoopError):
+    if isinstance(exc, (RepetitionLoopError, EmptyStreamError)):
         return exc
     code, _, short = _classify_error(exc)
     if code == "429_DAILY":
@@ -139,13 +157,14 @@ def _call_with_retry(
     percent: int = 0,
     chunk_index: int | None = None,
     chunk_total: int | None = None,
+    max_attempts: int = 4,
 ) -> Any:
     logger = get_logger()
-    max_attempts = 4
+    attempts = max(1, int(max_attempts))
     rate_delays = (20, 45, 75)
     server_delays = (5, 15, 30)
 
-    for attempt in range(max_attempts):
+    for attempt in range(attempts):
         try:
             return fn()
         except Exception as exc:
@@ -155,28 +174,32 @@ def _call_with_retry(
                 stage,
                 code,
                 attempt + 1,
-                max_attempts,
+                attempts,
                 short,
             )
-            if not retryable or attempt >= max_attempts - 1:
+            if not retryable or attempt >= attempts - 1:
                 raise _friendly_api_error(exc) from exc
 
             if code == "429":
                 m = _RETRY_DELAY_RE.search(str(exc))
-                wait_sec = min(90, max(10, int(float(m.group(1))) + 2)) if m else rate_delays[attempt]
+                wait_sec = (
+                    min(90, max(10, int(float(m.group(1))) + 2))
+                    if m
+                    else rate_delays[min(attempt, len(rate_delays) - 1)]
+                )
                 reason = "محدودیت نرخ (429)"
             elif code == "NETWORK":
-                wait_sec = server_delays[attempt]
+                wait_sec = server_delays[min(attempt, len(server_delays) - 1)]
                 reason = "قطع یا تایم‌اوت ارتباط"
             else:
-                wait_sec = server_delays[attempt]
+                wait_sec = server_delays[min(attempt, len(server_delays) - 1)]
                 reason = f"شلوغی موقت سرور ({code})"
 
             _notify(
                 cb,
                 stage,
                 percent,
-                f"{reason}؛ انتظار {wait_sec} ثانیه پیش از تلاش {attempt + 2} از {max_attempts}...",
+                f"{reason}؛ انتظار {wait_sec} ثانیه پیش از تلاش {attempt + 2} از {attempts}...",
                 chunk_index=chunk_index,
                 chunk_total=chunk_total,
             )
@@ -185,7 +208,7 @@ def _call_with_retry(
                 cb,
                 stage,
                 percent,
-                f"در حال تلاش مجدد ({attempt + 2} از {max_attempts})...",
+                f"در حال تلاش مجدد ({attempt + 2} از {attempts})...",
                 chunk_index=chunk_index,
                 chunk_total=chunk_total,
             )
@@ -220,7 +243,15 @@ def _run_with_model_fallback(
             last_exc = exc
             root_exc = exc.__cause__ if exc.__cause__ is not None else exc
             code, _, _ = _classify_error(root_exc)
-            can_fallback = code in {"429_DAILY", "429", "503", "5xx", "NETWORK", "REPETITION_LOOP"}
+            can_fallback = code in {
+                "429_DAILY",
+                "429",
+                "503",
+                "5xx",
+                "NETWORK",
+                "REPETITION_LOOP",
+                "EMPTY_STREAM",
+            }
             if code == "REPETITION_LOOP":
                 next_temp = 0.25
             if not can_fallback or idx >= len(candidates) - 1:
@@ -320,6 +351,7 @@ def _stream_interaction(
         kwargs["generation_config"] = {"temperature": float(temperature)}
 
     stream = client.interactions.create(**kwargs)
+    completed = False
 
     try:
         for event in stream:
@@ -355,8 +387,26 @@ def _stream_interaction(
                                 chunk_total=chunk_total,
                                 live_preview=preview,
                             )
+            elif ev_type == "error":
+                err_obj = getattr(event, "error", None)
+                err_code = getattr(err_obj, "code", None) or ""
+                err_msg = getattr(err_obj, "message", None) or str(err_obj or "stream error")
+                logger.warning(
+                    "رویداد خطا در استریم %s (%s): %s",
+                    model,
+                    err_code or "stream",
+                    str(err_msg)[:200],
+                )
+                raise RuntimeError(f"Stream error ({err_code or '503'}): {err_msg}")
+            elif ev_type == "interaction.cancelled":
+                logger.warning("استریم %s توسط سرور لغو شد (interaction.cancelled).", model)
+                raise RuntimeError("503 Interaction stream cancelled by server")
             elif ev_type == "interaction.completed":
+                completed = True
                 interaction_obj = getattr(event, "interaction", None)
+                status = str(getattr(interaction_obj, "status", "") or "").lower()
+                if status in {"failed", "cancelled"}:
+                    raise RuntimeError(f"503 Interaction ended with status={status}")
                 usage = getattr(interaction_obj, "usage", None)
                 if usage is not None:
                     logger.info(
@@ -364,6 +414,10 @@ def _stream_interaction(
                         model,
                         getattr(usage, "total_tokens", "?"),
                     )
+                if not parts and interaction_obj is not None:
+                    fallback_txt = _extract_text(interaction_obj)
+                    if fallback_txt:
+                        parts.append(fallback_txt)
     finally:
         close_fn = getattr(stream, "close", None)
         if callable(close_fn):
@@ -373,6 +427,9 @@ def _stream_interaction(
                 pass
 
     full_text = _dedupe_repetitions("".join(parts))
+    if not full_text:
+        logger.warning("استریم مدل %s بدون خروجی متنی پایان یافت (completed=%s).", model, completed)
+        raise EmptyStreamError(f"مدل {model} خروجی متنی برنگرداند (completed={completed}).")
     _notify(
         cb,
         stage,
@@ -380,7 +437,7 @@ def _stream_interaction(
         f"{status_prefix} — کامل شد ({len(full_text):,} کاراکتر).",
         chunk_index=chunk_index,
         chunk_total=chunk_total,
-        live_preview=full_text[-650:] if full_text else None,
+        live_preview=full_text[-650:],
     )
     return full_text
 
@@ -493,7 +550,9 @@ def _build_synthesis_prompt(full_transcript: str, config: dict[str, Any]) -> str
     return (
         "شما یک تحلیلگر ارشد مدیریت دانش و تولید محتوا به زبان فارسی هستید.\n"
         f"در ادامه متن کامل یک جلسه آمده است. لطفاً فقط بخش‌های تحلیلی قالب «{tpl['label']}» را "
-        "با کیفیت بالا، دقیق و آماده کپی در ChatGPT تدوین کنید (نیازی به تکرار متن کامل گفتگو نیست، چون بعداً ضمیمه می‌شود):\n\n"
+        "با کیفیت بالا، دقیق و آماده کپی در ChatGPT تدوین کنید (نیازی به تکرار متن کامل گفتگو نیست، چون بعداً ضمیمه می‌شود). "
+        "غلط‌های آوایی واضح متن خام را بر اساس بافت گفتگو و بدون حدس‌زدن یا ساختن اطلاعات جدید به‌صورت بی‌سروصدا اصلاح کن "
+        "و در خلاصه مدیریتی هیچ اظهار نظر فراداده‌ای درباره کیفیت ASR یا رسمی نبودن لحن نیاور:\n\n"
         f"{context_block}\n\n"
         f"قواعد نگارش:\n{CLEANUP_RULES}\n\n"
         "ساختار اجباری خروجی:\n"
@@ -523,7 +582,8 @@ def _build_refine_single_prompt(
         return (
             "شما یک ویراستار حرفه‌ای متون فارسی جلسات هستید.\n"
             "متن‌های زیر خروجی خام مدل گفتار به متن (ASR) هستند. بخش‌های هم‌پوشانی بین قطعه‌ها را یکپارچه کن، "
-            "برچسب گویندگان را در کل متن یکدست کن، غلط‌های املایی و اصطلاحات را اصلاح کن و فقط متن کامل و تمیز گفتگو را خروجی بده.\n\n"
+            "برچسب گویندگان را در کل متن یکدست کن، غلط‌های املایی و آوایی واضح را بر اساس بافت جمله و بدون ساختن محتوای جدید "
+            "به‌صورت بی‌سروصدا اصلاح کن و فقط متن کامل و تمیز گفتگو را خروجی بده.\n\n"
             f"{context_block}\n\n"
             f"قواعد ویرایش:\n{CLEANUP_RULES}\n\n"
             "## متن کامل و ویرایش‌شده گفتگو (با تفکیک گویندگان)\n\n"
@@ -533,7 +593,8 @@ def _build_refine_single_prompt(
     return (
         "شما یک ویراستار و تحلیلگر حرفه‌ای جلسات فارسی هستید.\n"
         f"متن‌های زیر خروجی خام مدل گفتار به متن (ASR) هستند. لطفاً هم‌پوشانی‌های احتمالی را یکپارچه کنید، "
-        "غلط‌های املایی و اصطلاحات تخصصی را بر اساس کانتکست و واژه‌نامه اصلاح کنید، برچسب گویندگان را در کل جلسه یکدست کنید، "
+        "غلط‌های املایی و آوایی واضح را بر اساس بافت جمله، کانتکست و واژه‌نامه (بدون ساختن اطلاعات جدید) بی‌سروصدا اصلاح کنید، "
+        "برچسب گویندگان را در کل جلسه یکدست کنید، در خلاصه مدیریتی از گلایه درباره کیفیت ASR یا رسمی نبودن گفتگو پرهیز کنید، "
         f"و خروجی را دقیقاً مطابق قالب «{tpl['label']}» (آماده کپی در ChatGPT) ارائه دهید:\n\n"
         f"{context_block}\n\n"
         f"قواعد ویرایش:\n{CLEANUP_RULES}\n\n"
@@ -584,6 +645,33 @@ def _strip_continuity(raw_text: str) -> tuple[str, str]:
         return _dedupe_repetitions(cleaned), continuity
     cleaned = _dedupe_repetitions(raw_text)
     return cleaned, cleaned[-450:] if cleaned else ""
+
+
+_RAW_FALLBACK_BANNER = (
+    "> ⚠️ مرحله خلاصه‌سازی و ویراستاری به دلیل در دسترس نبودن موقت مدل‌های متنی انجام نشد؛ "
+    "متن کامل پیاده‌سازی‌شده زیر حفظ شده است."
+)
+
+
+def _raw_transcribe_fallback(
+    chunk_results: list[dict[str, Any]],
+    transcribe_model: str,
+    exc: Exception,
+) -> tuple[str, str]:
+    get_logger().error("تمام مدل‌های ویراستاری ناموفق بودند؛ ذخیره متن خام پیاده‌سازی‌شده: %s", exc)
+    if len(chunk_results) > 1:
+        raw_sections = "\n\n---\n\n".join(
+            f"### بخش {item['index']} ({format_duration(item['start'])} تا {format_duration(item['end'])})\n\n{item['text']}"
+            for item in chunk_results
+        )
+    else:
+        raw_sections = chunk_results[0]["text"] if chunk_results else ""
+    fallback_body = (
+        f"{_RAW_FALLBACK_BANNER}\n\n"
+        "## متن کامل پیاده‌سازی‌شده (خام)\n\n"
+        f"{raw_sections}"
+    )
+    return fallback_body, f"{transcribe_model} (بدون خلاصه‌سازی)"
 
 
 def _get_non_lite_orders() -> tuple[list[str], list[str]]:
@@ -661,6 +749,7 @@ def _run_unified_mode(
                     cb,
                     "analyze",
                     20,
+                    max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
                 ),
                 cb=cb,
                 stage="analyze",
@@ -758,6 +847,7 @@ def _run_unified_mode(
                     c_upload_end,
                     chunk_index=c_idx,
                     chunk_total=total_chunks,
+                    max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
                 ),
                 cb=cb,
                 stage="analyze",
@@ -818,6 +908,7 @@ def _run_unified_mode(
             cb,
             "synthesize",
             83,
+            max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
         ),
         cb=cb,
         stage="synthesize",
@@ -979,31 +1070,35 @@ def _run_transcribe_then_refine_mode(
     if total_chunks == 1 or combined_raw_len <= 28_000:
         _notify(cb, "refine", 56, f"ویراستاری، یکدست‌سازی گویندگان و تحلیل با {llm_model}...")
         refine_prompt = _build_refine_single_prompt(chunk_results, config)
-        final_text, used_llm = _run_with_model_fallback(
-            primary_model=llm_model,
-            fallback_order=llm_order,
-            auto_fallback=auto_fallback,
-            run_for_model=lambda m, temp: _call_with_retry(
-                lambda: _stream_interaction(
-                    client=v1_client,
-                    model=m,
-                    input_payload=refine_prompt,
-                    cb=cb,
-                    stage="refine",
-                    start_pct=56,
-                    end_pct=97,
-                    expected_chars=max(1200, combined_raw_len + 1500),
-                    status_prefix=f"در حال اصلاح و نگارش یادداشت با {m}",
-                    temperature=temp,
+        try:
+            final_text, used_llm = _run_with_model_fallback(
+                primary_model=llm_model,
+                fallback_order=llm_order,
+                auto_fallback=auto_fallback,
+                run_for_model=lambda m, temp: _call_with_retry(
+                    lambda: _stream_interaction(
+                        client=v1_client,
+                        model=m,
+                        input_payload=refine_prompt,
+                        cb=cb,
+                        stage="refine",
+                        start_pct=56,
+                        end_pct=97,
+                        expected_chars=max(1200, combined_raw_len + 1500),
+                        status_prefix=f"در حال اصلاح و نگارش یادداشت با {m}",
+                        temperature=temp,
+                    ),
+                    cb,
+                    "refine",
+                    56,
+                    max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
                 ),
-                cb,
-                "refine",
-                56,
-            ),
-            cb=cb,
-            stage="refine",
-            percent=56,
-        )
+                cb=cb,
+                stage="refine",
+                percent=56,
+            )
+        except Exception as exc:
+            return _raw_transcribe_fallback(chunk_results, active_transcribe_model, exc)
         if not final_text:
             raise RuntimeError("مرحله اصلاح و خلاصه‌سازی خروجی متنی برنگرداند.")
         if tpl["skip_synthesis"] and "## متن کامل و ویرایش‌شده گفتگو" not in final_text:
@@ -1024,55 +1119,59 @@ def _run_transcribe_then_refine_mode(
     used_llm_models: list[str] = []
     ref_span = 27.0 / total_chunks  # 55 -> 82
 
-    for idx_pos, item in enumerate(chunk_results):
-        c_idx = item["index"]
-        r_start = int(55 + idx_pos * ref_span)
-        r_end = int(55 + (idx_pos + 1) * ref_span)
-        c_prompt = _build_refine_chunk_prompt(
-            chunk_item=item,
-            total_chunks=total_chunks,
-            config=config,
-            continuity_summary=continuity_summary,
-            overlap_seconds=overlap_seconds,
-        )
-        raw_refined, chunk_cleanup_model = _run_with_model_fallback(
-            primary_model=chunk_cleanup_model,
-            fallback_order=cleanup_order,
-            auto_fallback=auto_fallback,
-            run_for_model=lambda m, temp, p=c_prompt, t=item["text"]: _call_with_retry(
-                lambda: _stream_interaction(
-                    client=v1_client,
-                    model=m,
-                    input_payload=p,
-                    cb=cb,
-                    stage="refine",
-                    start_pct=r_start,
-                    end_pct=r_end,
-                    expected_chars=max(500, len(t)),
-                    status_prefix=f"یکدست‌سازی گویندگان قطعه {c_idx} از {total_chunks} ({m})",
+    try:
+        for idx_pos, item in enumerate(chunk_results):
+            c_idx = item["index"]
+            r_start = int(55 + idx_pos * ref_span)
+            r_end = int(55 + (idx_pos + 1) * ref_span)
+            c_prompt = _build_refine_chunk_prompt(
+                chunk_item=item,
+                total_chunks=total_chunks,
+                config=config,
+                continuity_summary=continuity_summary,
+                overlap_seconds=overlap_seconds,
+            )
+            raw_refined, chunk_cleanup_model = _run_with_model_fallback(
+                primary_model=chunk_cleanup_model,
+                fallback_order=cleanup_order,
+                auto_fallback=auto_fallback,
+                run_for_model=lambda m, temp, p=c_prompt, t=item["text"]: _call_with_retry(
+                    lambda: _stream_interaction(
+                        client=v1_client,
+                        model=m,
+                        input_payload=p,
+                        cb=cb,
+                        stage="refine",
+                        start_pct=r_start,
+                        end_pct=r_end,
+                        expected_chars=max(500, len(t)),
+                        status_prefix=f"یکدست‌سازی گویندگان قطعه {c_idx} از {total_chunks} ({m})",
+                        chunk_index=c_idx,
+                        chunk_total=total_chunks,
+                        temperature=temp,
+                    ),
+                    cb,
+                    "refine",
+                    r_start,
                     chunk_index=c_idx,
                     chunk_total=total_chunks,
-                    temperature=temp,
+                    max_attempts=2 if (auto_fallback and len(cleanup_order) > 1 and m != cleanup_order[-1]) else 4,
                 ),
-                cb,
-                "refine",
-                r_start,
+                cb=cb,
+                stage="refine",
+                percent=r_start,
                 chunk_index=c_idx,
                 chunk_total=total_chunks,
-            ),
-            cb=cb,
-            stage="refine",
-            percent=r_start,
-            chunk_index=c_idx,
-            chunk_total=total_chunks,
-        )
-        if chunk_cleanup_model not in used_llm_models:
-            used_llm_models.append(chunk_cleanup_model)
-        clean_part, continuity_summary = _strip_continuity(raw_refined)
-        if clean_part:
-            reconciled_parts.append(
-                f"### بخش {c_idx} ({format_duration(item['start'])} تا {format_duration(item['end'])})\n\n{clean_part}"
             )
+            if chunk_cleanup_model not in used_llm_models:
+                used_llm_models.append(chunk_cleanup_model)
+            clean_part, continuity_summary = _strip_continuity(raw_refined)
+            if clean_part:
+                reconciled_parts.append(
+                    f"### بخش {c_idx} ({format_duration(item['start'])} تا {format_duration(item['end'])})\n\n{clean_part}"
+                )
+    except Exception as exc:
+        return _raw_transcribe_fallback(chunk_results, active_transcribe_model, exc)
 
     full_transcript = "\n\n".join(reconciled_parts).strip()
     if tpl["skip_synthesis"]:
@@ -1082,31 +1181,41 @@ def _run_transcribe_then_refine_mode(
         )
 
     _notify(cb, "synthesize", 83, f"جمع‌بندی نهایی با قالب «{tpl['label']}» ({llm_model})...")
-    analysis_md, synth_model = _run_with_model_fallback(
-        primary_model=llm_model,
-        fallback_order=llm_order,
-        auto_fallback=auto_fallback,
-        run_for_model=lambda m, temp: _call_with_retry(
-            lambda: _stream_interaction(
-                client=v1_client,
-                model=m,
-                input_payload=_build_synthesis_prompt(full_transcript, config),
-                cb=cb,
-                stage="synthesize",
-                start_pct=83,
-                end_pct=97,
-                expected_chars=2400,
-                status_prefix=f"تدوین خلاصه نهایی ({m})",
-                temperature=temp,
+    try:
+        analysis_md, synth_model = _run_with_model_fallback(
+            primary_model=llm_model,
+            fallback_order=llm_order,
+            auto_fallback=auto_fallback,
+            run_for_model=lambda m, temp: _call_with_retry(
+                lambda: _stream_interaction(
+                    client=v1_client,
+                    model=m,
+                    input_payload=_build_synthesis_prompt(full_transcript, config),
+                    cb=cb,
+                    stage="synthesize",
+                    start_pct=83,
+                    end_pct=97,
+                    expected_chars=2400,
+                    status_prefix=f"تدوین خلاصه نهایی ({m})",
+                    temperature=temp,
+                ),
+                cb,
+                "synthesize",
+                83,
+                max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
             ),
-            cb,
-            "synthesize",
-            83,
-        ),
-        cb=cb,
-        stage="synthesize",
-        percent=83,
-    )
+            cb=cb,
+            stage="synthesize",
+            percent=83,
+        )
+    except Exception as exc:
+        get_logger().error("مرحله جمع‌بندی نهایی ناموفق بود؛ ذخیره متن کامل بازبینی‌شده: %s", exc)
+        return (
+            f"{_RAW_FALLBACK_BANNER}\n\n"
+            "## متن کامل و ویرایش‌شده گفتگو (با تفکیک گویندگان)\n\n"
+            f"{full_transcript}",
+            f"{active_transcribe_model} + {' / '.join(used_llm_models) or chunk_cleanup_model} (بدون خلاصه‌سازی)",
+        )
     if synth_model not in used_llm_models:
         used_llm_models.append(synth_model)
     final_md = (
@@ -1121,6 +1230,10 @@ def process_audio_file(
     file_path: Path,
     config_override: dict[str, Any] | None = None,
     progress_cb: ProgressCallback | None = None,
+    title_override: str | None = None,
+    note_heading_prefix: str = "یادداشت جلسه",
+    mode_label_override: str | None = None,
+    record_processed_state: bool = True,
 ) -> dict[str, Any]:
     """Process an audio/video file end-to-end and write a Markdown note to output_notes/."""
     logger = get_logger()
@@ -1178,15 +1291,17 @@ def process_audio_file(
         _notify(progress_cb, "save", 98, "در حال ذخیره فایل خروجی Markdown...")
         now = datetime.now()
         timestamp = now.strftime("%Y%m%d-%H%M%S")
-        safe_stem = "".join(ch if ch not in '<>:"/\\|?*' else "_" for ch in file_path.stem).strip() or "meeting"
+        display_title = (title_override or "").strip() or file_path.stem
+        safe_stem = "".join(ch if ch not in '<>:"/\\|?*' else "_" for ch in display_title).strip() or "meeting"
         out_path = OUTPUT_DIR / f"{safe_stem}_{timestamp}.md"
+        effective_mode_label = mode_label_override or mode_label
 
         header = (
-            f"# یادداشت جلسه: {file_path.stem}\n\n"
+            f"# {note_heading_prefix}: {display_title}\n\n"
             f"- **فایل منبع:** `{file_path.name}`\n"
             f"- **تاریخ پردازش:** {now.strftime('%Y-%m-%d %H:%M:%S')}\n"
             f"- **مدت‌زمان:** {format_duration(duration)}\n"
-            f"- **حالت پردازش:** {mode_label}\n"
+            f"- **حالت پردازش:** {effective_mode_label}\n"
             f"- **قالب خروجی:** {tpl['label']}\n"
             f"- **مدل استفاده‌شده:** `{used_model}`\n"
             f"- **زبان:** `{config.get('language_code', 'fa-IR')}`\n\n"
@@ -1195,7 +1310,8 @@ def process_audio_file(
         full_markdown = header + body_md.strip() + "\n"
         out_path.write_text(full_markdown, encoding="utf-8")
 
-        mark_processed(file_path, out_path, mode=mode, model=used_model)
+        if record_processed_state:
+            mark_processed(file_path, out_path, mode=mode, model=used_model)
         total_sec = time.monotonic() - started
         logger.info("پایان موفق پردازش %s -> %s (در %.1f ثانیه)", file_path.name, out_path.name, total_sec)
         _notify(progress_cb, "done", 100, f"تکمیل شد ({format_duration(duration)} | {used_model})")
@@ -1250,37 +1366,47 @@ def synthesize_live_transcript(
         )
         logger.info("شروع خلاصه‌سازی جلسه زنده با قالب %s (%s)...", tpl["key"], llm_model)
         synth_prompt = _build_synthesis_prompt(cleaned_transcript, config)
-        analysis_md, used_llm = _run_with_model_fallback(
-            primary_model=llm_model,
-            fallback_order=llm_order,
-            auto_fallback=auto_fallback,
-            run_for_model=lambda m, temp: _call_with_retry(
-                lambda: _stream_interaction(
-                    client=client,
-                    model=m,
-                    input_payload=synth_prompt,
-                    cb=None,
-                    stage="live_synthesize",
-                    start_pct=10,
-                    end_pct=95,
-                    expected_chars=2400,
-                    status_prefix=f"خلاصه‌سازی جلسه زنده ({m})",
-                    temperature=temp,
+        try:
+            analysis_md, used_llm = _run_with_model_fallback(
+                primary_model=llm_model,
+                fallback_order=llm_order,
+                auto_fallback=auto_fallback,
+                run_for_model=lambda m, temp: _call_with_retry(
+                    lambda: _stream_interaction(
+                        client=client,
+                        model=m,
+                        input_payload=synth_prompt,
+                        cb=None,
+                        stage="live_synthesize",
+                        start_pct=10,
+                        end_pct=95,
+                        expected_chars=2400,
+                        status_prefix=f"خلاصه‌سازی جلسه زنده ({m})",
+                        temperature=temp,
+                    ),
+                    None,
+                    "live_synthesize",
+                    10,
+                    max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
                 ),
-                None,
-                "live_synthesize",
-                10,
-            ),
-            cb=None,
-            stage="live_synthesize",
-            percent=10,
-        )
-        used_model = f"{live_model} + {used_llm}"
-        body_md = (
-            f"{analysis_md}\n\n"
-            "## متن کامل جلسه زنده\n\n"
-            f"{cleaned_transcript}"
-        )
+                cb=None,
+                stage="live_synthesize",
+                percent=10,
+            )
+            used_model = f"{live_model} + {used_llm}"
+            body_md = (
+                f"{analysis_md}\n\n"
+                "## متن کامل جلسه زنده\n\n"
+                f"{cleaned_transcript}"
+            )
+        except Exception as exc:
+            logger.warning("خلاصه‌سازی جلسه زنده ناموفق بود؛ ذخیره متن خام کامل (%s)", exc)
+            used_model = f"{live_model} (بدون خلاصه‌سازی)"
+            body_md = (
+                f"{_RAW_FALLBACK_BANNER}\n\n"
+                "## متن کامل جلسه زنده\n\n"
+                f"{cleaned_transcript}"
+            )
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.now()

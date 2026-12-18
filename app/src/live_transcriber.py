@@ -14,13 +14,14 @@ from typing import Any, Callable
 from google import genai
 from google.genai import types
 
-from src.gemini_pipeline import synthesize_live_transcript
+from src.gemini_pipeline import process_audio_file, synthesize_live_transcript
 from src.live_audio import DualAudioCapture, TARGET_RATE
-from src.logging_setup import get_logger
+from src.logging_setup import LOG_DIR, get_logger
 from src.settings import INPUT_DIR, ensure_directories, get_api_key, load_config, normalize_vocabulary
 
 MAX_WS_LIFETIME_SEC = 520.0  # rotate seamlessly before 10-minute session limit
 LIVE_RECORDINGS_DIR = INPUT_DIR / "live_recordings"
+LIVE_AUTOSAVE_PATH = LOG_DIR / "live_autosave.txt"
 
 
 class LiveTranscriptionManager:
@@ -37,7 +38,9 @@ class LiveTranscriptionManager:
         self._stop_async: asyncio.Event | None = None
         self._capture: DualAudioCapture | None = None
         self._wav_file: wave.Wave_write | None = None
+        self._recording_path: Path | None = None
         self._last_broadcast_ts = 0.0
+        self._last_autosave_ts = 0.0
 
         self._committed_segments: list[str] = []
         self._current_ws_text: str = ""
@@ -50,7 +53,7 @@ class LiveTranscriptionManager:
             "status": "idle",
             "session_title": "",
             "live_model": "gemini-3.5-transcribe-live",
-            "live_mode": "SMART",
+            "live_mode": "VERBATIM",
             "source_mode": "both",
             "template": "meeting_notes",
             "started_at": None,
@@ -113,6 +116,20 @@ class LiveTranscriptionManager:
         self._state["final_text"] = combined
         self._state["word_count"] = len(combined.split()) if combined else 0
 
+    def _autosave_transcript(self, text: str, force: bool = False) -> None:
+        clean = (text or "").strip()
+        if not clean:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_autosave_ts) < 5.0:
+            return
+        self._last_autosave_ts = now
+        try:
+            LIVE_AUTOSAVE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            LIVE_AUTOSAVE_PATH.write_text(clean + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
     def _on_audio_frame(self, pcm_bytes: bytes, mic_level: int, sys_level: int) -> None:
         with self._state_lock:
             self._state["mic_level"] = mic_level
@@ -165,9 +182,11 @@ class LiveTranscriptionManager:
             wf.setsampwidth(2)
             wf.setframerate(TARGET_RATE)
             self._wav_file = wf
+            self._recording_path = wav_path
             get_logger().info("ضبط هم‌زمان صوت زنده در فایل: %s", wav_path.relative_to(INPUT_DIR.parent))
             return wav_path.name
         except Exception as exc:
+            self._recording_path = None
             get_logger().warning("امکان باز کردن فایل ضبط صوت نبود: %s", exc)
             return None
 
@@ -187,13 +206,13 @@ class LiveTranscriptionManager:
         ensure_directories()
 
         with self._state_lock:
-            if self._state["status"] in {"connecting", "listening", "reconnecting", "summarizing"}:
+            if self._state["status"] in {"connecting", "listening", "reconnecting", "retranscribing", "summarizing"}:
                 raise RuntimeError("یک جلسه زنده هم‌اکنون در حال اجراست.")
 
             live_model = str(opts.get("live_model") or "gemini-3.5-transcribe-live").strip()
-            live_mode = str(opts.get("live_mode") or "SMART").upper()
+            live_mode = str(opts.get("live_mode") or "VERBATIM").upper()
             if live_mode not in {"SMART", "VERBATIM"}:
-                live_mode = "SMART"
+                live_mode = "VERBATIM"
             source_mode = str(opts.get("source_mode") or "both")
             if source_mode not in {"both", "mic", "system"}:
                 source_mode = "both"
@@ -202,10 +221,13 @@ class LiveTranscriptionManager:
             template = str(opts.get("template") or cfg.get("template") or "meeting_notes")
             save_audio = bool(opts.get("save_audio", True))
             auto_summarize = bool(opts.get("auto_summarize", True))
+            high_accuracy_retranscribe = bool(opts.get("high_accuracy_retranscribe", True))
             external_audio = bool(opts.get("external_audio", False))
 
             self._committed_segments = []
             self._current_ws_text = ""
+            self._last_autosave_ts = 0.0
+            self._recording_path = None
             rec_name = self._open_wav_writer(session_title) if save_audio else None
 
             self._options = {
@@ -225,6 +247,7 @@ class LiveTranscriptionManager:
                 "template": template,
                 "session_title": session_title,
                 "auto_summarize": auto_summarize,
+                "high_accuracy_retranscribe": high_accuracy_retranscribe,
                 "external_audio": external_audio,
             }
 
@@ -319,6 +342,15 @@ class LiveTranscriptionManager:
 
         live_config = types.LiveConnectConfig(
             response_modalities=["TEXT"],
+            realtime_input_config=types.RealtimeInputConfig(
+                automatic_activity_detection=types.AutomaticActivityDetection(
+                    disabled=False,
+                    start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
+                    end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
+                    prefix_padding_ms=300,
+                    silence_duration_ms=700,
+                )
+            ),
             input_audio_transcription=types.AudioTranscriptionConfig(**audio_cfg_kwargs),
         )
 
@@ -351,14 +383,30 @@ class LiveTranscriptionManager:
                                     inter = getattr(sc, "interim_input_transcription", None)
                                     final = getattr(sc, "input_transcription", None)
                                     changed = False
+                                    snap_text = ""
                                     with self._state_lock:
                                         if inter is not None:
                                             self._state["interim_text"] = (getattr(inter, "text", None) or "").strip()
                                             changed = True
-                                        if final is not None and getattr(final, "text", None) is not None:
-                                            txt = final.text.strip()
+                                        if final is not None:
+                                            txt = (getattr(final, "text", None) or "").strip()
                                             if opts["live_mode"] == "SMART":
-                                                self._current_ws_text = txt
+                                                prev = self._current_ws_text
+                                                if not txt:
+                                                    if prev:
+                                                        logger.warning(
+                                                            "پاسخ خالی در حالت SMART برای جلوگیری از پاک‌شدن متن قبلی نادیده گرفته شد."
+                                                        )
+                                                elif prev and len(txt) < int(len(prev) * 0.6) and (len(prev) - len(txt)) >= 30:
+                                                    logger.warning(
+                                                        "کاهش ناگهانی متن SMART (%d -> %d کاراکتر)؛ متن قبلی آرشیو شد.",
+                                                        len(prev),
+                                                        len(txt),
+                                                    )
+                                                    self._committed_segments.append(prev)
+                                                    self._current_ws_text = txt
+                                                else:
+                                                    self._current_ws_text = txt
                                             elif txt:
                                                 self._current_ws_text = (
                                                     f"{self._current_ws_text} {txt}".strip()
@@ -367,7 +415,10 @@ class LiveTranscriptionManager:
                                                 )
                                             self._state["interim_text"] = ""
                                             self._rebuild_final_text_locked()
+                                            snap_text = self._state["final_text"]
                                             changed = True
+                                    if snap_text:
+                                        self._autosave_transcript(snap_text)
                                     if changed:
                                         self._broadcast(force=True)
                                     if stop_ev.is_set() or rotate_ev.is_set():
@@ -444,9 +495,12 @@ class LiveTranscriptionManager:
                     self._committed_segments.append(self._state["interim_text"])
                     self._state["interim_text"] = ""
                 self._rebuild_final_text_locked()
+                reconnect_snap = self._state["final_text"]
                 if not stop_ev.is_set():
                     self._state["reconnect_count"] = int(self._state["reconnect_count"]) + 1
                     self._state["status"] = "reconnecting"
+            if reconnect_snap:
+                self._autosave_transcript(reconnect_snap, force=True)
             self._broadcast(force=True)
 
             if not stop_ev.is_set():
@@ -465,6 +519,8 @@ class LiveTranscriptionManager:
             self._thread = None
 
         self._close_wav_writer()
+        rec_path = self._recording_path
+        self._recording_path = None
 
         with self._state_lock:
             self._state["mic_level"] = 0
@@ -475,39 +531,94 @@ class LiveTranscriptionManager:
             elapsed = float(self._state["elapsed_sec"] or 0)
             opts = dict(self._options)
 
+        if final_text:
+            self._autosave_transcript(final_text, force=True)
+
         should_summarize = (
             generate_note if generate_note is not None else bool(opts.get("auto_summarize", True))
         )
+        can_retranscribe = (
+            bool(opts.get("high_accuracy_retranscribe", True))
+            and rec_path is not None
+            and rec_path.exists()
+            and rec_path.stat().st_size > 16_000
+        )
 
-        if should_summarize and final_text:
-            with self._state_lock:
-                self._state["status"] = "summarizing"
-            self._broadcast(force=True)
-            try:
-                res = synthesize_live_transcript(
-                    transcript_text=final_text,
-                    config_override={
-                        "template": opts.get("template"),
-                        "llm_model": opts.get("llm_model"),
-                        "language_code": opts.get("language_code"),
-                        "speaker_hints": opts.get("speaker_hints"),
-                        "meeting_context": opts.get("meeting_context"),
-                        "custom_vocabulary": opts.get("custom_vocabulary"),
-                    },
-                    session_title=str(opts.get("session_title") or ""),
-                    duration_sec=elapsed,
-                    live_model=str(opts.get("live_model") or "gemini-3.5-transcribe-live"),
+        if should_summarize and (final_text or can_retranscribe):
+            generated = False
+            pass2_err: Exception | None = None
+            if can_retranscribe and rec_path is not None:
+                with self._state_lock:
+                    self._state["status"] = "retranscribing"
+                self._broadcast(force=True)
+                logger.info(
+                    "آغاز گذر دوم (Two-Pass): بازشنوایی دقیق فایل صوتی ضبط‌شده با مدل آفلاین و تفکیک گویندگان..."
                 )
-                with self._state_lock:
-                    self._state["output_note_filename"] = res["output_filename"]
-                    self._state["status"] = "idle"
-                    self._state["started_at"] = None
-            except Exception as exc:
-                logger.error("خطا در ساخت یادداشت جلسه زنده: %s", exc)
-                with self._state_lock:
-                    self._state["status"] = "error"
-                    self._state["error"] = str(exc)
-                    self._state["started_at"] = None
+                try:
+                    res = process_audio_file(
+                        rec_path,
+                        config_override={
+                            "mode": "transcribe_then_refine",
+                            "template": opts.get("template"),
+                            "llm_model": opts.get("llm_model"),
+                            "language_code": opts.get("language_code"),
+                            "speaker_hints": opts.get("speaker_hints"),
+                            "meeting_context": opts.get("meeting_context"),
+                            "custom_vocabulary": opts.get("custom_vocabulary"),
+                        },
+                        title_override=str(opts.get("session_title") or "").strip() or "جلسه_زنده",
+                        note_heading_prefix="یادداشت جلسه زنده",
+                        mode_label_override="تبدیل زنده (Live API) + بازشنوایی دقیق دوگذری (Two-Pass)",
+                        record_processed_state=False,
+                    )
+                    with self._state_lock:
+                        self._state["output_note_filename"] = res["output_filename"]
+                        self._state["status"] = "idle"
+                        self._state["started_at"] = None
+                    generated = True
+                except Exception as exc:
+                    pass2_err = exc
+                    logger.warning(
+                        "گذر دوم با خطا مواجه شد (%s)؛ بازگشت خودکار به متن زنده...",
+                        exc,
+                    )
+
+            if not generated:
+                if final_text:
+                    with self._state_lock:
+                        self._state["status"] = "summarizing"
+                    self._broadcast(force=True)
+                    try:
+                        res = synthesize_live_transcript(
+                            transcript_text=final_text,
+                            config_override={
+                                "template": opts.get("template"),
+                                "llm_model": opts.get("llm_model"),
+                                "language_code": opts.get("language_code"),
+                                "speaker_hints": opts.get("speaker_hints"),
+                                "meeting_context": opts.get("meeting_context"),
+                                "custom_vocabulary": opts.get("custom_vocabulary"),
+                            },
+                            session_title=str(opts.get("session_title") or ""),
+                            duration_sec=elapsed,
+                            live_model=str(opts.get("live_model") or "gemini-3.5-transcribe-live"),
+                        )
+                        with self._state_lock:
+                            self._state["output_note_filename"] = res["output_filename"]
+                            self._state["status"] = "idle"
+                            self._state["started_at"] = None
+                    except Exception as exc:
+                        logger.error("خطا در ساخت یادداشت جلسه زنده: %s", exc)
+                        with self._state_lock:
+                            self._state["status"] = "error"
+                            self._state["error"] = str(exc)
+                            self._state["started_at"] = None
+                elif pass2_err is not None:
+                    logger.error("خطا در ساخت یادداشت جلسه زنده: %s", pass2_err)
+                    with self._state_lock:
+                        self._state["status"] = "error"
+                        self._state["error"] = str(pass2_err)
+                        self._state["started_at"] = None
         else:
             with self._state_lock:
                 if self._state["status"] != "error":
