@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import threading
 import time
@@ -17,6 +18,20 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, W
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
+from src.chat_store import (
+    ALLOWED_CHAT_FILE_EXTENSIONS,
+    MAX_CUSTOM_FILE_BYTES,
+    add_custom_file,
+    append_exchange,
+    create_chat,
+    delete_chat,
+    get_chat,
+    get_chat_custom_files_for_llm,
+    list_chats,
+    remove_custom_file,
+    update_chat,
+)
+from src.gemini_pipeline import chat_with_note, direct_agent_chat, split_note_header_and_body
 from src.live_audio import list_audio_devices
 from src.live_transcriber import LiveTranscriptionManager
 from src.logging_setup import clear_log_buffer, get_logger, get_recent_logs, setup_logging
@@ -42,6 +57,9 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 _jobs_lock = threading.Lock()
 _jobs_by_id: dict[str, dict[str, Any]] = {}
 _job_order: deque[str] = deque(maxlen=50)
+_note_undo_lock = threading.Lock()
+_note_undo_history: dict[str, list[str]] = {}
+MAX_UNDO_SNAPSHOTS = 5
 
 
 def _record_job_update(job: dict[str, Any]) -> None:
@@ -108,6 +126,18 @@ def _safe_note_path(filename: str) -> Path:
     return candidate
 
 
+def _resolve_existing_note_path_optional(filename: str) -> Path | None:
+    if not filename or Path(filename).name != filename or not filename.lower().endswith(".md"):
+        raise HTTPException(status_code=400, detail="نام فایل نامعتبر است.")
+    candidate = (OUTPUT_DIR / filename).resolve()
+    output_root = OUTPUT_DIR.resolve()
+    if candidate.parent != output_root:
+        raise HTTPException(status_code=400, detail="مسیر غیرمجاز است.")
+    if not candidate.exists() or not candidate.is_file():
+        return None
+    return candidate
+
+
 def _sanitize_upload_filename(raw_name: str | None) -> str:
     base = Path(raw_name or "recording.mp3").name
     cleaned = "".join(ch if ch not in '<>:"/\\|?*' else "_" for ch in base).strip()
@@ -137,6 +167,31 @@ def serve_favicon() -> FileResponse:
     return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
 
 
+_NOTE_DURATION_RE = re.compile(r"\*\*مدت‌زمان[^*]*:\*\*\s*(?:(\d+):)?(\d{1,2}):(\d{2})")
+
+
+def _collect_notes_stats(note_files: list[Path]) -> tuple[int, int]:
+    """Return (total_audio_seconds, recent_7d_notes) across output Markdown notes."""
+    total_sec = 0
+    recent_count = 0
+    cutoff = time.time() - (7 * 86400)
+    for p in note_files:
+        try:
+            if p.stat().st_mtime >= cutoff:
+                recent_count += 1
+            with p.open("rb") as f:
+                head = f.read(700).decode("utf-8", errors="ignore")
+        except OSError:
+            continue
+        match = _NOTE_DURATION_RE.search(head)
+        if match:
+            hrs = int(match.group(1) or 0)
+            mins = int(match.group(2) or 0)
+            secs = int(match.group(3) or 0)
+            total_sec += hrs * 3600 + mins * 60 + secs
+    return total_sec, recent_count
+
+
 @app.get("/api/status")
 def get_status() -> dict[str, Any]:
     ensure_directories()
@@ -144,6 +199,7 @@ def get_status() -> dict[str, Any]:
         p for p in INPUT_DIR.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS
     ]
     note_files = [p for p in OUTPUT_DIR.iterdir() if p.is_file() and p.suffix.lower() == ".md"]
+    total_audio_seconds, recent_7d_notes = _collect_notes_stats(note_files)
     unprocessed = scan_unprocessed_files()
     models_info = get_available_models(force_refresh=False)
     return {
@@ -153,6 +209,8 @@ def get_status() -> dict[str, Any]:
         "input_count": len(input_files),
         "unprocessed_count": len(unprocessed),
         "output_count": len(note_files),
+        "total_audio_seconds": total_audio_seconds,
+        "recent_7d_notes": recent_7d_notes,
         "input_dir": str(INPUT_DIR),
         "output_dir": str(OUTPUT_DIR),
         "log_file": str(LOG_DIR / "app.log"),
@@ -323,9 +381,12 @@ def api_list_notes(source: str | None = None) -> dict[str, Any]:
 @app.get("/api/notes/{filename}")
 def api_get_note(filename: str) -> dict[str, Any]:
     note_path = _safe_note_path(filename)
+    with _note_undo_lock:
+        can_undo = bool(_note_undo_history.get(note_path.name))
     return {
         "filename": note_path.name,
         "content": note_path.read_text(encoding="utf-8"),
+        "can_undo": can_undo,
     }
 
 
@@ -333,6 +394,7 @@ def api_get_note(filename: str) -> dict[str, Any]:
 def api_download_note(filename: str) -> PlainTextResponse:
     note_path = _safe_note_path(filename)
     ascii_fallback = note_path.name.encode("ascii", errors="ignore").decode("ascii").strip() or "meeting_note.md"
+    ascii_fallback = re.sub(r'["\\\r\n;]+', "_", ascii_fallback).strip() or "meeting_note.md"
     utf8_quoted = quote(note_path.name)
     return PlainTextResponse(
         content=note_path.read_text(encoding="utf-8"),
@@ -412,8 +474,298 @@ async def ws_live(websocket: WebSocket) -> None:
         live_manager.unsubscribe(q)
 
 
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class NoteChatRequest(BaseModel):
+    messages: list[ChatMessage]
+    mode: str = "auto"
+    llm_model: str | None = None
+
+
+class NoteApplyRequest(BaseModel):
+    markdown: str
+
+
+class VocabAddRequest(BaseModel):
+    term: str
+
+
+class ChatCreateRequest(BaseModel):
+    title: str | None = None
+    note_filenames: list[str] = []
+    model_pref: str = "auto"
+
+
+class ChatUpdateRequest(BaseModel):
+    title: str | None = None
+    note_filenames: list[str] | None = None
+    model_pref: str | None = None
+
+
+class DirectChatRequest(BaseModel):
+    messages: list[ChatMessage]
+    note_filenames: list[str] = []
+    llm_model: str | None = None
+    chat_id: str | None = None
+    save_to_history: bool = False
+
+
+@app.post("/api/notes/{filename}/chat")
+def api_note_chat(filename: str, payload: NoteChatRequest) -> dict[str, Any]:
+    note_path = _safe_note_path(filename)
+    mode = (payload.mode or "auto").strip()
+    if mode not in {"auto", "ask", "edit", "find_uncertainties"}:
+        raise HTTPException(status_code=400, detail="حالت چت نامعتبر است.")
+    msgs = [{"role": m.role, "content": m.content} for m in payload.messages if (m.content or "").strip()]
+    if not msgs and mode != "find_uncertainties":
+        raise HTTPException(status_code=400, detail="پیامی برای ارسال وارد نشده است.")
+    cfg_override = {"llm_model": payload.llm_model} if payload.llm_model else None
+    try:
+        note_md = note_path.read_text(encoding="utf-8")
+        return chat_with_note(note_markdown=note_md, messages=msgs, mode=mode, config_override=cfg_override)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"خطا در گفتگو با دستیار یادداشت: {exc}") from exc
+
+
+@app.post("/api/notes/{filename}/apply")
+def api_note_apply(filename: str, payload: NoteApplyRequest) -> dict[str, Any]:
+    note_path = _safe_note_path(filename)
+    incoming = (payload.markdown or "").replace("\r\n", "\n").strip()
+    if not incoming:
+        raise HTTPException(status_code=400, detail="محتوای پیشنهادی خالی است.")
+    current_content = note_path.read_text(encoding="utf-8")
+    orig_header, _ = split_note_header_and_body(current_content)
+    if orig_header and not incoming.lstrip().startswith("# یادداشت"):
+        final_md = orig_header + incoming + "\n"
+    else:
+        final_md = incoming + "\n"
+    with _note_undo_lock:
+        hist = _note_undo_history.setdefault(note_path.name, [])
+        hist.append(current_content)
+        if len(hist) > MAX_UNDO_SNAPSHOTS:
+            del hist[:-MAX_UNDO_SNAPSHOTS]
+    note_path.write_text(final_md, encoding="utf-8")
+    return {
+        "filename": note_path.name,
+        "content": final_md,
+        "can_undo": True,
+    }
+
+
+@app.post("/api/notes/{filename}/undo")
+def api_note_undo(filename: str) -> dict[str, Any]:
+    note_path = _safe_note_path(filename)
+    with _note_undo_lock:
+        hist = _note_undo_history.get(note_path.name) or []
+        if not hist:
+            raise HTTPException(status_code=400, detail="نسخه قبلی برای بازگردانی وجود ندارد.")
+        restored = hist.pop()
+        can_undo = bool(hist)
+        if not hist:
+            _note_undo_history.pop(note_path.name, None)
+    note_path.write_text(restored, encoding="utf-8")
+    return {
+        "filename": note_path.name,
+        "content": restored,
+        "can_undo": can_undo,
+    }
+
+
+@app.post("/api/vocab/add")
+def api_vocab_add(payload: VocabAddRequest) -> dict[str, Any]:
+    new_terms = normalize_vocabulary(payload.term)
+    if not new_terms:
+        raise HTTPException(status_code=400, detail="واژه معتبری وارد نشده است.")
+    cfg = load_config()
+    existing = normalize_vocabulary(cfg.get("custom_vocabulary"))
+    existing_lower = {t.lower() for t in existing}
+    added: list[str] = []
+    for term in new_terms:
+        if term.lower() not in existing_lower:
+            existing.append(term)
+            existing_lower.add(term.lower())
+            added.append(term)
+    saved = save_config({"custom_vocabulary": existing}) if added else cfg
+    return {
+        "custom_vocabulary": saved.get("custom_vocabulary", existing),
+        "added": added,
+    }
+
+
+@app.get("/api/chats")
+def api_list_chats() -> dict[str, Any]:
+    return {"chats": list_chats()}
+
+
+@app.post("/api/chats")
+def api_create_chat(payload: ChatCreateRequest | None = None) -> dict[str, Any]:
+    req = payload or ChatCreateRequest()
+    return create_chat(
+        title=req.title,
+        note_filenames=req.note_filenames,
+        model_pref=req.model_pref,
+    )
+
+
+@app.get("/api/chats/{chat_id}")
+def api_get_chat(chat_id: str) -> dict[str, Any]:
+    chat = get_chat(chat_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="گفتگو پیدا نشد.")
+    return chat
+
+
+@app.patch("/api/chats/{chat_id}")
+def api_update_chat(chat_id: str, payload: ChatUpdateRequest) -> dict[str, Any]:
+    updated = update_chat(
+        chat_id=chat_id,
+        title=payload.title,
+        note_filenames=payload.note_filenames,
+        model_pref=payload.model_pref,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="گفتگو پیدا نشد.")
+    return updated
+
+
+@app.delete("/api/chats/{chat_id}")
+def api_delete_chat(chat_id: str) -> dict[str, str]:
+    if not delete_chat(chat_id):
+        raise HTTPException(status_code=404, detail="گفتگو پیدا نشد.")
+    return {"deleted": chat_id}
+
+
+@app.post("/api/chats/{chat_id}/files")
+def api_upload_chat_file(chat_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    if get_chat(chat_id) is None:
+        raise HTTPException(status_code=404, detail="گفتگو پیدا نشد.")
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_CHAT_FILE_EXTENSIONS:
+        allowed_str = "، ".join(sorted(ALLOWED_CHAT_FILE_EXTENSIONS))
+        raise HTTPException(
+            status_code=400,
+            detail=f"فرمت {ext or 'نامشخص'} پشتیبانی نمی‌شود. فرمت‌های مجاز: {allowed_str}",
+        )
+    raw_bytes = file.file.read(MAX_CUSTOM_FILE_BYTES + 1)
+    if len(raw_bytes) > MAX_CUSTOM_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="حجم فایل نباید بیشتر از ۱۰ مگابایت باشد.")
+    try:
+        return add_custom_file(chat_id=chat_id, original_name=file.filename or "file.txt", raw_bytes=raw_bytes)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/chats/{chat_id}/files/{file_id}")
+def api_delete_chat_file(chat_id: str, file_id: str) -> dict[str, str]:
+    if not remove_custom_file(chat_id=chat_id, file_id=file_id):
+        raise HTTPException(status_code=404, detail="فایل یا گفتگو پیدا نشد.")
+    return {"deleted": file_id}
+
+
+@app.post("/api/chat")
+def api_direct_chat(payload: DirectChatRequest) -> dict[str, Any]:
+    msgs = [{"role": m.role, "content": m.content} for m in payload.messages if (m.content or "").strip()]
+    if not msgs:
+        raise HTTPException(status_code=400, detail="پیامی برای ارسال وارد نشده است.")
+
+    attached: list[dict[str, str]] = []
+    skipped_notes: list[str] = []
+    seen: set[str] = set()
+    clean_note_names: list[str] = []
+    for fname in (payload.note_filenames or [])[:12]:
+        if fname in seen:
+            continue
+        seen.add(fname)
+        clean_note_names.append(fname)
+        np_path = _resolve_existing_note_path_optional(fname)
+        if np_path is None:
+            skipped_notes.append(fname)
+            continue
+        attached.append(
+            {
+                "filename": np_path.name,
+                "content": np_path.read_text(encoding="utf-8"),
+            }
+        )
+
+    active_chat_id = (payload.chat_id or "").strip() or None
+    custom_files = get_chat_custom_files_for_llm(active_chat_id) if active_chat_id else []
+
+    raw_model = (payload.llm_model or "").strip()
+    if raw_model.lower() == "auto":
+        cfg_override: dict[str, Any] | None = {"llm_model": "auto", "auto_fallback": True}
+    elif raw_model:
+        cfg_override = {"llm_model": raw_model}
+    else:
+        cfg_override = None
+
+    try:
+        res = direct_agent_chat(
+            messages=msgs,
+            attached_notes=attached,
+            custom_files=custom_files,
+            missing_notes=skipped_notes,
+            config_override=cfg_override,
+        )
+        chat_summary: dict[str, Any] | None = None
+        last_user_msg = next((m["content"] for m in reversed(msgs) if m["role"].lower() == "user"), msgs[-1]["content"])
+        model_pref = raw_model or "auto"
+        if active_chat_id:
+            chat_summary = append_exchange(
+                chat_id=active_chat_id,
+                user_text=last_user_msg,
+                assistant_text=res["reply"],
+                model_used=res["model"],
+                note_filenames=clean_note_names,
+                model_pref=model_pref,
+            )
+            if chat_summary is None and payload.save_to_history:
+                created = create_chat(note_filenames=clean_note_names, model_pref=model_pref)
+                chat_summary = append_exchange(
+                    chat_id=created["id"],
+                    user_text=last_user_msg,
+                    assistant_text=res["reply"],
+                    model_used=res["model"],
+                    note_filenames=clean_note_names,
+                    model_pref=model_pref,
+                )
+        elif payload.save_to_history:
+            created = create_chat(note_filenames=clean_note_names, model_pref=model_pref)
+            chat_summary = append_exchange(
+                chat_id=created["id"],
+                user_text=last_user_msg,
+                assistant_text=res["reply"],
+                model_used=res["model"],
+                note_filenames=clean_note_names,
+                model_pref=model_pref,
+            )
+        response: dict[str, Any] = {
+            "reply": res["reply"],
+            "model": res["model"],
+            "attached_count": len(attached),
+            "custom_files_count": len(custom_files),
+            "skipped_notes": skipped_notes,
+        }
+        if chat_summary is not None:
+            response["chat"] = chat_summary
+        return response
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"خطا در گفتگو با دستیار: {exc}") from exc
+
+
 @app.delete("/api/notes/{filename}")
 def api_delete_note(filename: str) -> dict[str, str]:
     note_path = _safe_note_path(filename)
     note_path.unlink()
+    with _note_undo_lock:
+        _note_undo_history.pop(note_path.name, None)
     return {"deleted": filename}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 import shutil
 import time
@@ -1435,3 +1436,373 @@ def synthesize_live_transcript(
         "model": used_model,
         "markdown": full_markdown,
     }
+
+
+def split_note_header_and_body(markdown: str) -> tuple[str, str]:
+    """Split a generated note into (metadata header incl. --- separator, body Markdown)."""
+    normalized = re.sub(r"\r\n?", "\n", markdown or "")
+    stripped = normalized.lstrip()
+    if stripped.startswith("# یادداشت"):
+        sep_idx = stripped.find("\n---\n", 0, 1500)
+        if sep_idx != -1:
+            split_end = sep_idx + len("\n---\n")
+            header = stripped[:split_end].rstrip("\n") + "\n\n"
+            body = stripped[split_end:].lstrip("\n")
+            return header, body
+    return "", normalized
+
+
+def _extract_tag(text: str, tag: str) -> str:
+    match = re.search(rf"<{re.escape(tag)}>(.*?)</{re.escape(tag)}>", text or "", re.DOTALL | re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
+def _parse_bullet_lines(raw: str, limit: int | None = None) -> list[str]:
+    items: list[str] = []
+    for line in (raw or "").splitlines():
+        cleaned = re.sub(r"^(?:[-*•–]+|\d+[.)])\s*", "", line.strip()).strip()
+        if not cleaned or cleaned in {"-", "—", "ندارد", "هیچ"}:
+            continue
+        items.append(cleaned)
+        if limit is not None and len(items) >= limit:
+            break
+    return items
+
+
+def _format_chat_turns(messages: list[dict[str, str]], max_turns: int = 12) -> str:
+    lines: list[str] = []
+    for msg in (messages or [])[-max_turns:]:
+        role = str(msg.get("role") or "user").lower()
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            continue
+        label = "کاربر" if role == "user" else "دستیار"
+        lines.append(f"**{label}:** {content}")
+    return "\n\n".join(lines)
+
+
+def chat_with_note(
+    note_markdown: str,
+    messages: list[dict[str, str]],
+    mode: str = "auto",
+    config_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Answer questions about a meeting note or produce a structured, confirmable revision proposal."""
+    logger = get_logger()
+    config = load_config()
+    if config_override:
+        config.update({k: v for k, v in config_override.items() if v is not None})
+
+    llm_order, _ = _get_non_lite_orders()
+    llm_model = str(config.get("llm_model") or llm_order[0])
+    if "lite" in llm_model.lower():
+        llm_model = llm_order[0]
+    auto_fallback = bool(config.get("auto_fallback", True))
+
+    safe_mode = mode if mode in {"auto", "ask", "edit", "find_uncertainties"} else "auto"
+    header, body = split_note_header_and_body(note_markdown)
+    turns_text = _format_chat_turns(messages, max_turns=12)
+
+    if safe_mode == "find_uncertainties":
+        mode_instructions = (
+            "حالت فعلی: **یافتن موارد مشکوک و نامطمئن**.\n"
+            "- یادداشت را با دقت بررسی کن و ۳ تا ۶ مورد مهم و نامطمئن (کلمات عجیب یا احتمالاً غلط آوایی ASR، "
+            "نام واقعی گویندگان مثل «گوینده ۱ / گوینده ۲»، یا واحد/عدد مبهم) را به‌صورت فهرست شماره‌دار، کوتاه و شفاف داخل `<REPLY>...</REPLY>` بنویس.\n"
+            "- در پایان یادآوری کن که کاربر می‌تواند در یک پیام کوتاه پاسخ این موارد را بدهد تا نسخه اصلاح‌شده آماده شود.\n"
+            "- در این حالت به هیچ وجه تگ `<UPDATED_BODY>` یا `<CHANGES>` تولید نکن."
+        )
+    elif safe_mode == "ask":
+        mode_instructions = (
+            "حالت فعلی: **پرسش‌وپاسخ و تولید خروجی جانبی (بدون تغییر یادداشت)**.\n"
+            "- فقط به سوال کاربر پاسخ بده یا خروجی جانبی خواسته‌شده (مثلاً پیام آماده تلگرام، ایمیل، لیست تسک) را داخل `<REPLY>...</REPLY>` بنویس.\n"
+            "- به هیچ وجه تگ `<UPDATED_BODY>` تولید نکن."
+        )
+    elif safe_mode == "edit":
+        mode_instructions = (
+            "حالت فعلی: **اصلاح و ویرایش یادداشت**.\n"
+            "- اصلاحات درخواستی کاربر (مثل تصحیح کلمات اشتباه، جایگزینی نام واقعی گویندگان، تکمیل واحد اعداد، بازنویسی یا کوتاه‌کردن خلاصه) "
+            "را به‌صورت کامل و هماهنگ در تمام بخش‌های مربوطه (خلاصه مدیریتی، تصمیم‌ها، جدول اقدامات، نکات کلیدی، سوالات باز و متن کامل گفتگو) اعمال کن.\n"
+            "- پاسخ کوتاه و دوستانه به کاربر را داخل `<REPLY>...</REPLY>` بگذار.\n"
+            "- فهرست ۱ تا ۵ خطی تغییرات کلیدی را (هر خط یک مورد) داخل `<CHANGES>...</CHANGES>` بگذار.\n"
+            "- اگر اسم خاص یا اصطلاح تخصصی جدیدی اصلاح شد که ذخیره آن در واژه‌نامه جلسات بعدی مفید است، تا ۵ مورد را (هر خط یک اصطلاح) داخل `<VOCAB>...</VOCAB>` بنویس.\n"
+            "- متن **کامل** بدنه به‌روزشده Markdown (بدون تکرار هدر فراداده `# یادداشت...` بالای `---`) را داخل `<UPDATED_BODY>...</UPDATED_BODY>` قرار بده و هیچ بخش غیرمرتبط یا نوبت صحبتی را حذف نکن."
+        )
+    else:
+        mode_instructions = (
+            "حالت فعلی: **تشخیص هوشمند (`auto`)**.\n"
+            "- اگر کاربر صرفاً سوال می‌پرسد یا خروجی جانبی می‌خواهد (مثل پیام تلگرام، ایمیل، استخراج یک لیست بدون تغییر فایل)، فقط داخل `<REPLY>...</REPLY>` پاسخ بده و `<UPDATED_BODY>` تولید نکن.\n"
+            "- اما اگر کاربر درخواست اصلاح کلمه، جایگزینی نام گویندگان، تکمیل عدد/واحد، بازنویسی، کوتاه‌کردن خلاصه یا ویرایش یادداشت دارد:\n"
+            "  1) توضیح کوتاه تغییرات را داخل `<REPLY>...</REPLY>` بنویس.\n"
+            "  2) فهرست ۱ تا ۵ خطی تغییرات را (هر خط یک مورد) داخل `<CHANGES>...</CHANGES>` بگذار.\n"
+            "  3) در صورت وجود اصطلاح تخصصی یا نام خاص جدید، تا ۵ مورد را داخل `<VOCAB>...</VOCAB>` بنویس.\n"
+            "  4) متن **کامل** بدنه به‌روزشده Markdown (بدون هدر فراداده `# یادداشت...` بالای `---`) را داخل `<UPDATED_BODY>...</UPDATED_BODY>` قرار بده."
+        )
+
+    header_ctx = f"**فراداده یادداشت (فقط برای آگاهی — در `<UPDATED_BODY>` تکرار نکن):**\n{header.strip()}\n\n" if header else ""
+    prompt = (
+        "شما دستیار هوشمند فارسی برای بررسی، پرسش‌وپاسخ و اصلاح دقیق یادداشت‌های جلسات هستید.\n"
+        "فقط از اطلاعات موجود در یادداشت و توضیحات خود کاربر استفاده کن و هیچ واقعیت یا تصمیم جدیدی اختراع نکن.\n\n"
+        f"{mode_instructions}\n\n"
+        f"{header_ctx}"
+        f"**متن فعلی بدنه یادداشت:**\n\n{body.strip()}\n\n"
+        f"**تاریخچه گفتگو:**\n\n{turns_text or 'کاربر: موارد مشکوک این یادداشت را پیدا کن.'}\n\n"
+        "پاسخ خود را دقیقاً با تگ‌های خواسته‌شده ارائه بده."
+    )
+
+    api_key = get_api_key()
+    client = genai.Client(
+        api_key=api_key,
+        http_options={"timeout": 300_000, "retry_options": {"attempts": 1}},
+    )
+    logger.info("شروع چت یادداشت (حالت: %s | مدل: %s)...", safe_mode, llm_model)
+    raw_text, used_llm = _run_with_model_fallback(
+        primary_model=llm_model,
+        fallback_order=llm_order,
+        auto_fallback=auto_fallback,
+        run_for_model=lambda m, temp: _call_with_retry(
+            lambda: _stream_interaction(
+                client=client,
+                model=m,
+                input_payload=prompt,
+                cb=None,
+                stage="note_chat",
+                start_pct=10,
+                end_pct=95,
+                expected_chars=max(600, len(body) if safe_mode in {"edit", "auto"} else 800),
+                status_prefix=f"پاسخ دستیار ({m})",
+                temperature=temp,
+            ),
+            None,
+            "note_chat",
+            10,
+            max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
+        ),
+        cb=None,
+        stage="note_chat",
+        percent=10,
+    )
+
+    reply = _extract_tag(raw_text, "REPLY")
+    changes_raw = _extract_tag(raw_text, "CHANGES")
+    vocab_raw = _extract_tag(raw_text, "VOCAB")
+    updated_body = _extract_tag(raw_text, "UPDATED_BODY") if safe_mode in {"edit", "auto"} else ""
+
+    if not reply:
+        fallback = re.sub(
+            r"<(UPDATED_BODY|CHANGES|VOCAB)>.*?</\1>",
+            "",
+            raw_text or "",
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        fallback = re.sub(r"</?REPLY>", "", fallback, flags=re.IGNORECASE).strip()
+        reply = fallback or "پاسخی از مدل دریافت نشد."
+
+    changes = _parse_bullet_lines(changes_raw, limit=8)
+    suggested_vocab = _parse_bullet_lines(vocab_raw, limit=5)
+
+    proposed_markdown = ""
+    if updated_body:
+        if updated_body.lstrip().startswith("# یادداشت"):
+            _, stripped_body = split_note_header_and_body(updated_body)
+            updated_body = stripped_body or updated_body
+        updated_body = updated_body.strip()
+        if updated_body:
+            proposed_markdown = (header + updated_body + "\n") if header else (updated_body + "\n")
+
+    return {
+        "reply": reply,
+        "has_proposal": bool(proposed_markdown),
+        "proposed_markdown": proposed_markdown,
+        "changes": changes,
+        "suggested_vocab": suggested_vocab,
+        "model": used_llm,
+    }
+
+
+def direct_agent_chat(
+    messages: list[dict[str, str]],
+    attached_notes: list[dict[str, str]] | None = None,
+    custom_files: list[dict[str, Any]] | None = None,
+    missing_notes: list[str] | None = None,
+    config_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Specialized Persian STT, meeting analysis, and knowledge-management assistant chat."""
+    logger = get_logger()
+    config = load_config()
+    raw_req_model = str((config_override or {}).get("llm_model") or "").strip()
+    is_auto_mode = raw_req_model.lower() == "auto"
+    if config_override:
+        filtered = {
+            k: v
+            for k, v in config_override.items()
+            if v is not None and not (k == "llm_model" and str(v).strip().lower() == "auto")
+        }
+        config.update(filtered)
+
+    llm_order, _ = _get_non_lite_orders()
+    llm_model = str(config.get("llm_model") or llm_order[0])
+    if is_auto_mode or "lite" in llm_model.lower():
+        llm_model = str(config.get("llm_model") or llm_order[0]) if not "lite" in str(config.get("llm_model") or "").lower() else llm_order[0]
+    auto_fallback = True if is_auto_mode else bool(config.get("auto_fallback", True))
+
+    notes_block = ""
+    attached_list = list(attached_notes or [])[:12]
+    if attached_list:
+        parts: list[str] = []
+        for idx, item in enumerate(attached_list, start=1):
+            fname = str(item.get("filename") or f"note_{idx}.md")
+            content = str(item.get("content") or "").strip()[:25_000]
+            parts.append(f"### یادداشت {idx}: `{fname}`\n\n{content}")
+        notes_block = (
+            "\n\n**یادداشت‌های پیوست‌شده به عنوان منبع (در صورت استناد، نام فایل را ذکر کن):**\n\n"
+            + "\n\n---\n\n".join(parts)
+        )
+
+    custom_list = list(custom_files or [])[:5]
+    text_file_parts: list[str] = []
+    pdf_files: list[dict[str, str]] = []
+    for idx, item in enumerate(custom_list, start=1):
+        fname = str(item.get("filename") or f"file_{idx}")
+        kind = str(item.get("kind") or "text")
+        if kind == "pdf":
+            pdf_path = str(item.get("path") or "")
+            if pdf_path and Path(pdf_path).is_file():
+                pdf_files.append({"filename": fname, "path": pdf_path})
+        else:
+            content = str(item.get("content") or "").strip()[:35_000]
+            if content:
+                text_file_parts.append(f"### فایل پیوست {idx}: `{fname}`\n\n{content}")
+
+    custom_block = ""
+    if text_file_parts:
+        custom_block += (
+            "\n\n**فایل‌های متنی/Word پیوست‌شده توسط کاربر (در صورت استناد، نام فایل را ذکر کن):**\n\n"
+            + "\n\n---\n\n".join(text_file_parts)
+        )
+    if pdf_files:
+        pdf_names = "، ".join(f"`{p['filename']}`" for p in pdf_files)
+        custom_block += (
+            f"\n\n**فایل‌های PDF پیوست‌شده همراه این پیام:** {pdf_names} "
+            "(محتوای این PDFها مستقیماً به پیام پیوست شده است؛ در صورت استناد، نام فایل را ذکر کن.)"
+        )
+
+    missing_block = ""
+    cleaned_missing = [str(m).strip() for m in (missing_notes or []) if str(m).strip()]
+    if cleaned_missing:
+        missing_names = "، ".join(f"`{m}`" for m in cleaned_missing)
+        missing_block = (
+            f"\n\n**توجه مهم:** یادداشت‌های قبلی زیر از پوشه `output_notes` حذف شده‌اند و در دسترس نیستند: {missing_names}. "
+            "به هیچ وجه محتوای آن‌ها را حدس نزن یا جعل نکن."
+        )
+
+    has_any_source = bool(attached_list or text_file_parts or pdf_files)
+    turns_text = _format_chat_turns(messages, max_turns=16)
+
+    system_line = (
+        "تو **«دستیار هوشمند تبدیل صوت به متن، تحلیل جلسات و مدیریت دانش»** داخل این برنامه لوکال هستی.\n"
+        "حوزه تخصصی تو دقیقاً موارد زیر است:\n"
+        "1. تحلیل، جمع‌بندی و مقایسه یادداشت‌های جلسات و فایل‌های صوتی پیاده‌سازی‌شده (`output_notes`).\n"
+        "2. استخراج تصمیم‌ها، نکات کلیدی، سوالات باز و جدول اقدامات (Action Items) با مسئول و زمان‌بندی.\n"
+        "3. تبدیل محتوای جلسات یا فایل‌های پیوست‌شده به ایمیل پیگیری، پیام آماده تلگرام، صورت‌جلسه مدیریتی، یا سند دانش ساختاریافته.\n"
+        "4. بازنویسی، ویراستاری و شفاف‌سازی متن‌های پیاده‌سازی‌شده فارسی (و کمک به رفع ابهام کلمات ASR).\n"
+        "5. بررسی و تحلیل فایل‌های پیوست‌شده کاربر (یادداشت‌های `.md` و فایل‌های `.txt`, `.docx`, `.pdf`, `.srt`, `.csv`, ...).\n"
+        "6. راهنمایی دقیق درباره قابلیت‌های همین برنامه: «تبدیل فایل صوتی» با تقویت هوشمند صدا و برش روی سکوت، "
+        "«جلسه زنده دوگذری (Two-Pass)» با میکروفون و صدای سیستم (WASAPI Loopback)، «پوشه هوشمند `input_audio`»، "
+        "پنل «چت و اصلاح یادداشت» با پیش‌نمایش تغییرات و بازگردانی (Undo)، و «واژه‌نامه اختصاصی».\n\n"
+        "قوانین رفتار:\n"
+        "- اگر کاربر سلام کرد یا پرسید «چه کارهایی می‌توانی بکنی؟» یا درخواست معرفی داد، فقط در نقش تخصصی بالا خودت را معرفی کن و به هیچ وجه قابلیت‌های عمومی و نامرتبط مثل برنامه‌ریزی سفر، حل مسائل ریاضی عمومی، آموزش گرامر زبان یا برنامه‌نویسی عمومی را فهرست نکن.\n"
+        "- پاسخ‌ها را صمیمی، حرفه‌ای، دقیق و با قالب Markdown تمیز فارسی بنویس.\n"
+    )
+    if has_any_source:
+        system_line += (
+            "- کاربر یک یا چند منبع (یادداشت جلسه یا فایل پیوست) انتخاب کرده است. پاسخ‌ها را دقیقاً مستند به همین منابع و با ذکر نام فایل هنگام استناد بنویس. "
+            "اگر نکته‌ای در منابع پیوست‌شده نیامده بود، شفاف بگو که در این منابع وجود ندارد."
+        )
+    else:
+        system_line += (
+            "- در حال حاضر هیچ یادداشت یا فایلی به این گفتگو پیوست نشده است. "
+            "اگر کاربر درباره خلاصه، مقایسه، تسک‌ها یا ایمیل مربوط به جلساتش پرسید، مودبانه راهنمایی کن که از بخش «پیوست منابع (یادداشت‌ها و فایل‌های شما)» در بالای صفحه، یادداشت‌های مورد نظر را انتخاب یا فایل خود را آپلود کند."
+        )
+
+    prompt = (
+        f"{system_line}{notes_block}{custom_block}{missing_block}\n\n"
+        f"**تاریخچه گفتگو:**\n\n{turns_text}\n\n**پاسخ دستیار:**"
+    )
+
+    api_key = get_api_key()
+    client = genai.Client(
+        api_key=api_key,
+        http_options={"timeout": 300_000, "retry_options": {"attempts": 1}},
+    )
+    uploaded_docs: list[Any] = []
+    doc_parts: list[dict[str, Any]] = []
+    try:
+        for pdf in pdf_files:
+            pdf_path = Path(pdf["path"])
+            size_bytes = pdf_path.stat().st_size
+            if size_bytes <= 4 * 1024 * 1024:
+                b64 = base64.b64encode(pdf_path.read_bytes()).decode("ascii")
+                doc_parts.append(
+                    {
+                        "type": "document",
+                        "data": b64,
+                        "mime_type": "application/pdf",
+                    }
+                )
+            else:
+                uploaded = _call_with_retry(
+                    lambda p=pdf_path: _upload_and_wait(client, p, "application/pdf"),
+                    None,
+                    "direct_chat",
+                    10,
+                )
+                uploaded_docs.append(uploaded)
+                doc_parts.append(
+                    {
+                        "type": "document",
+                        "uri": uploaded.uri,
+                        "mime_type": "application/pdf",
+                    }
+                )
+
+        input_payload: Any = [{"type": "text", "text": prompt}, *doc_parts] if doc_parts else prompt
+        logger.info(
+            "شروع چت مستقیم دستیار (مدل: %s | خودکار: %s | یادداشت: %d | فایل: %d)...",
+            llm_model,
+            is_auto_mode,
+            len(attached_list),
+            len(text_file_parts) + len(pdf_files),
+        )
+        reply_text, used_llm = _run_with_model_fallback(
+            primary_model=llm_model,
+            fallback_order=llm_order,
+            auto_fallback=auto_fallback,
+            run_for_model=lambda m, temp: _call_with_retry(
+                lambda: _stream_interaction(
+                    client=client,
+                    model=m,
+                    input_payload=input_payload,
+                    cb=None,
+                    stage="direct_chat",
+                    start_pct=10,
+                    end_pct=95,
+                    expected_chars=1200,
+                    status_prefix=f"پاسخ دستیار ({m})",
+                    temperature=temp,
+                ),
+                None,
+                "direct_chat",
+                10,
+                max_attempts=2 if (auto_fallback and len(llm_order) > 1 and m != llm_order[-1]) else 4,
+            ),
+            cb=None,
+            stage="direct_chat",
+            percent=10,
+        )
+        return {
+            "reply": reply_text.strip(),
+            "model": used_llm,
+        }
+    finally:
+        for uploaded in uploaded_docs:
+            _safe_delete_file(client, uploaded)

@@ -23,6 +23,8 @@ CONFIG_PATH = APP_DIR / "config.json"
 TEMP_DIR = APP_DIR / "temp_chunks"
 LOG_DIR = APP_DIR / "logs"
 STATE_PATH = OUTPUT_DIR / ".processed_state.json"
+CHAT_HISTORY_PATH = OUTPUT_DIR / ".chat_history.json"
+CHAT_UPLOADS_DIR = OUTPUT_DIR / ".chat_uploads"
 
 SUPPORTED_EXTENSIONS = {
     ".mp3",
